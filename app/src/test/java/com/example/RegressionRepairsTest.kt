@@ -37,6 +37,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -797,7 +798,7 @@ class RegressionRepairsTest {
     @Test
     fun incomingFreeVideoCall_ringsInCallViewModelAndDeclineResetsToIdle() = runTest {
         val fake = FakeSogoDataSource(currentUid = "uid_me")
-        val callVm = CallViewModel(app, fake)
+        val callVm = CallViewModel(app, fake, ioDispatcher = testDispatcher)
 
         assertEquals(CallPhase.IDLE, callVm.uiState.value.phase)
 
@@ -814,14 +815,14 @@ class RegressionRepairsTest {
                 offerSdp = "v=0\r\n"
             )
         )
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(CallPhase.RINGING_INCOMING, callVm.uiState.value.phase)
         assertEquals("Alice", callVm.uiState.value.peerName)
         assertEquals("VIDEO", callVm.uiState.value.callType)
 
         callVm.declineIncomingCall()
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(CallPhase.IDLE, callVm.uiState.value.phase)
         assertTrue(fake.updatedCallStatuses.contains("call_incoming_1" to "DECLINED"))
@@ -1434,7 +1435,7 @@ class RegressionRepairsTest {
     @Test
     fun callViewModel_endCurrentCallTransitionsToEndedAndDismissResetsToIdle() = runTest {
         val fake = FakeSogoDataSource(currentUid = "uid_me")
-        val callVm = CallViewModel(app, fake)
+        val callVm = CallViewModel(app, fake, ioDispatcher = testDispatcher)
 
         fake.callSessionsFlow.value = listOf(
             CallSession(
@@ -1449,7 +1450,7 @@ class RegressionRepairsTest {
                 offerSdp = "v=0\r\n"
             )
         )
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallPhase.RINGING_INCOMING, callVm.uiState.value.phase)
 
         callVm.endCurrentCall()

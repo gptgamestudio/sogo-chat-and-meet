@@ -64,12 +64,14 @@ service cloud.firestore {
              (!('hobbies' in data) || data.hobbies == null || (data.hobbies is list && data.hobbies.size() <= 25 && (data.hobbies.size() == 0 || data.hobbies[0] is string))) &&
              (!('interests' in data) || data.interests == null || (data.interests is list && data.interests.size() <= 25 && (data.interests.size() == 0 || data.interests[0] is string))) &&
              (!('lookingFor' in data) || data.lookingFor == null || (data.lookingFor is string && data.lookingFor.size() <= 60)) &&
+             (!('relationshipStatus' in data) || data.relationshipStatus == null || (data.relationshipStatus is string && data.relationshipStatus.size() <= 40)) &&
              (!('preferredGender' in data) || data.preferredGender in ['ALL', 'Female', 'Male', 'Non-Binary']) &&
              (!('preferredMinAge' in data) || (data.preferredMinAge is int && data.preferredMinAge >= 18 && data.preferredMinAge <= 100)) &&
              (!('preferredMaxAge' in data) || (data.preferredMaxAge is int && data.preferredMaxAge >= 18 && data.preferredMaxAge <= 120)) &&
              (!('preferredMinAge' in data) || !('preferredMaxAge' in data) || data.preferredMaxAge >= data.preferredMinAge) &&
              (!('preferredCountry' in data) || data.preferredCountry == null || (data.preferredCountry is string && data.preferredCountry.size() <= 60)) &&
              (!('isOnline' in data) || data.isOnline is bool) &&
+             // Legacy verification fields tolerated on existing untouched documents until Admin SDK purge
              (!('isVerifiedMember' in data) || data.isVerifiedMember is bool) &&
              (!('verificationStatus' in data) || data.verificationStatus in ['NONE', 'PENDING', 'VERIFIED']) &&
              (!('accountStatus' in data) || data.accountStatus in ['ACTIVE', 'SUSPENDED']) &&
@@ -91,7 +93,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'username', 'displayName', 'photoUrl', 'coverPhotoUrl', 'birthday',
                          'age', 'gender', 'country', 'city', 'aboutMe', 'personality', 'hobbies',
-                         'interests', 'lookingFor', 'preferredGender', 'preferredMinAge',
+                         'interests', 'lookingFor', 'relationshipStatus', 'preferredGender', 'preferredMinAge',
                          'preferredMaxAge', 'preferredCountry', 'isOnline',
                          'accountStatus', 'hideFromDiscovery',
                          'hideOnlineStatus', 'hideAge', 'hideLocation', 'role', 'lastActive',
@@ -112,7 +114,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'username', 'displayName', 'photoUrl', 'coverPhotoUrl', 'birthday',
                            'age', 'gender', 'country', 'city', 'aboutMe', 'personality', 'hobbies',
-                           'interests', 'lookingFor', 'preferredGender', 'preferredMinAge',
+                           'interests', 'lookingFor', 'relationshipStatus', 'preferredGender', 'preferredMinAge',
                            'preferredMaxAge', 'preferredCountry', 'isOnline',
                            'hideFromDiscovery', 'hideOnlineStatus', 'hideAge', 'hideLocation',
                            'role', 'lastActive', 'updatedAt'
@@ -182,6 +184,28 @@ service cloud.firestore {
 
         allow delete: if (isOwner(userId) || isVerifiedOwner()) && isValidId(userId) && isValidId(photoId);
       }
+
+      // --- Subcollection: Owner's Private FCM Device Tokens ---
+      function isValidFcmToken(data, tokenId) {
+        return data.tokenId is string && data.tokenId == tokenId && isValidId(tokenId) &&
+               data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+               data.token is string && data.token.size() >= 10 && data.token.size() <= 4096 &&
+               data.platform == 'ANDROID' &&
+               data.updatedAt is timestamp && data.updatedAt <= request.time;
+      }
+
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(tokenId) &&
+                                 incoming().keys().hasAll(['tokenId', 'userId', 'token', 'platform', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['tokenId', 'userId', 'token', 'platform', 'updatedAt']) &&
+                                 isValidFcmToken(incoming(), tokenId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tokenId);
+      }
     }
 
     // --- User Presence Collection ---
@@ -243,8 +267,10 @@ service cloud.firestore {
                        isValidConversation(incoming()) &&
                        !isBlockedBetween(existing().participantUids[0], existing().participantUids[1]) &&
                        (
+                         // Action 1: Sending a new message updates summary + unread counts + clears sender typing
                          (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastMessageSenderId', 'lastMessageTimestamp', 'unreadCountByUid', 'typingByUid', 'updatedAt']) &&
                           incoming().lastMessageSenderId == request.auth.uid) ||
+                         // Action 2: Participant updates own typing indicator or resets own unread counter
                          (incoming().diff(existing()).affectedKeys().hasOnly(['typingByUid', 'unreadCountByUid', 'updatedAt']) &&
                           (!('lastMessage' in existing()) || incoming().lastMessage == existing().lastMessage) &&
                           (!('lastMessageSenderId' in existing()) || incoming().lastMessageSenderId == existing().lastMessageSenderId))
@@ -754,7 +780,12 @@ service cloud.firestore {
                           incoming().status == 'ANSWERED' &&
                           incoming().answerSdp is string && incoming().answerSdp.size() >= 1 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'updatedAt'])) ||
-                         ((incoming().status in ['ENDED', 'DECLINED']) &&
+                         (request.auth.uid == existing().calleeId &&
+                          existing().status == 'RINGING' &&
+                          incoming().status == 'DECLINED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (incoming().status == 'ENDED' &&
+                          existing().status in ['RINGING', 'ANSWERED'] &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
                        );
 
@@ -779,6 +810,11 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
                          exists(/databases/$(database)/documents/call_sessions/$(callId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/call_sessions/$(callId)).data.participantUids &&
+                         !(get(/databases/$(database)/documents/call_sessions/$(callId)).data.status in ['ENDED', 'DECLINED']) &&
+                         !isBlockedBetween(
+                           get(/databases/$(database)/documents/call_sessions/$(callId)).data.callerId,
+                           get(/databases/$(database)/documents/call_sessions/$(callId)).data.calleeId
+                         ) &&
                          incoming().candidateId == candidateId &&
                          incoming().participantUids == get(/databases/$(database)/documents/call_sessions/$(callId)).data.participantUids &&
                          incoming().keys().hasAll(['candidateId', 'senderId', 'participantUids', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
@@ -786,8 +822,10 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          isValidIceCandidate(incoming());
 
-        allow update, delete: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
-                                 request.auth.uid in existing().participantUids;
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
+                         request.auth.uid in existing().participantUids;
       }
     }
 
@@ -860,7 +898,9 @@ service cloud.firestore {
                next.moodEmoji == prev.moodEmoji &&
                next.activityTag == prev.activityTag &&
                (
+                 // Action 2: Signed-in member reacts with Like/Heart/Emoji
                  changed.hasOnly(['reactionCounts', 'totalReactions', 'updatedAt']) ||
+                 // Action 3: Signed-in member updates commentCount or shareCount
                  (next.reactionCounts == prev.reactionCounts &&
                   next.totalReactions == prev.totalReactions &&
                   changed.hasOnly(['commentCount', 'shareCount', 'updatedAt']))
@@ -997,13 +1037,16 @@ service cloud.firestore {
                next.activityType == prev.activityType &&
                next.content == prev.content &&
                (
+                 // Action 2: Authenticated non-blocked member toggles their own UID in likes array
                  (next.likes != prev.likes &&
                   next.commentIds == prev.commentIds &&
                   changed.hasOnly(['likes', 'reactionCounts', 'totalReactions', 'updatedAt']) &&
                   isValidActivityLikesToggle(prev.likes, next.likes)) ||
+                 // Action 3: Authenticated non-blocked member reacts with emoji
                  (next.likes == prev.likes &&
                   next.commentIds == prev.commentIds &&
                   changed.hasOnly(['reactionCounts', 'totalReactions', 'updatedAt'])) ||
+                 // Action 4: Authenticated non-blocked member updates commentIds / commentCount / shareCount
                  (next.likes == prev.likes &&
                   changed.hasOnly(['commentIds', 'commentCount', 'shareCount', 'updatedAt']))
                ) &&

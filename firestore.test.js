@@ -879,11 +879,33 @@ test("CallSessions & Candidates: participants can signal free video calls, block
     createdAt: new Date(),
   }));
 
+  // Caller cannot DECLINE or ANSWER their own outgoing call
+  await assertFails(aliceDb.collection("call_sessions").doc(callId).update({
+    status: "DECLINED",
+    updatedAt: new Date(),
+  }));
+  await assertFails(aliceDb.collection("call_sessions").doc(callId).update({
+    status: "ANSWERED",
+    answerSdp: "forged",
+    updatedAt: new Date(),
+  }));
+
   // Bob answers with answerSdp
   await assertSucceeds(bobDb.collection("call_sessions").doc(callId).update({
     status: "ANSWERED",
     answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
     updatedAt: new Date(),
+  }));
+
+  // Cannot decline an already ANSWERED call
+  await assertFails(bobDb.collection("call_sessions").doc(callId).update({
+    status: "DECLINED",
+    updatedAt: new Date(),
+  }));
+
+  // ICE candidates cannot be mutated in-place after creation
+  await assertFails(aliceDb.collection("call_sessions").doc(callId).collection("candidates").doc("cand_1").update({
+    candidate: "tampered_candidate",
   }));
 
   // Ending the call sets ENDED (terminal lock)
@@ -892,10 +914,39 @@ test("CallSessions & Candidates: participants can signal free video calls, block
     updatedAt: new Date(),
   }));
 
+  // Cannot add new ICE candidates once call has ENDED
+  await assertFails(bobDb.collection("call_sessions").doc(callId).collection("candidates").doc("cand_after_end").set({
+    candidateId: "cand_after_end",
+    senderId: BOB_UID,
+    participantUids: [ALICE_UID, BOB_UID],
+    sdpMid: "0",
+    sdpMLineIndex: 0,
+    candidate: "candidate:late",
+    createdAt: new Date(),
+  }));
+
   // Cannot reopen an ENDED call session
   await assertFails(bobDb.collection("call_sessions").doc(callId).update({
     status: "ANSWERED",
     answerSdp: "tampered",
+    updatedAt: new Date(),
+  }));
+
+  // FCM Tokens: owner-only read/write, third parties cannot access or forge tokens
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("fcm_tokens").doc("tok_device_1").set({
+    tokenId: "tok_device_1",
+    userId: BOB_UID,
+    token: "fcm_sample_token_1234567890",
+    platform: "ANDROID",
+    updatedAt: new Date(),
+  }));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("fcm_tokens").doc("tok_device_1").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("fcm_tokens").doc("tok_device_1").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("fcm_tokens").doc("tok_device_2").set({
+    tokenId: "tok_device_2",
+    userId: BOB_UID,
+    token: "forged_token_1234567890",
+    platform: "ANDROID",
     updatedAt: new Date(),
   }));
 

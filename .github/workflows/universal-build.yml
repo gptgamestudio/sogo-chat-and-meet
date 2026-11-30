@@ -1,0 +1,158 @@
+name: Universal Build & Verification
+
+# Reusable verification pipeline: validates configs, runs unit/rules suites, and builds Debug APK.
+# Never deploys to Firebase production or exposes secrets.
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: universal-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  audit-configs-and-rules:
+    name: Validate Configs, Workflows & Security Rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Validate JSON, XML, YAML, and AdMob files
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, xml.etree.ElementTree as ET
+          for jf in ("firebase.json", "firestore.indexes.json", "package.json", "metadata.json", "app-update.json"):
+              with open(jf, encoding="utf-8") as f:
+                  json.load(f)
+          for xf in ("sitemap.xml", "app/src/main/res/values/strings.xml", "app/src/main/AndroidManifest.xml"):
+              ET.parse(xf)
+          for req in ("app-ads.txt", "robots.txt", "index.html", "autodeployer.yml"):
+              if not os.path.isfile(req):
+                  print(f"ERROR: Missing required file {req}", file=sys.stderr)
+                  sys.exit(1)
+          print("Validated JSON, XML, and required repository metadata.")
+          PY
+
+      - name: Run Admin Tools Security Tests
+        run: node --test admin-tools/owner-security.test.js
+
+      - name: Install Firebase CLI and Rules Test Dependencies
+        run: |
+          npm install
+          npm install -g firebase-tools
+
+      - name: Run Firestore and Storage Security Rules Emulator Tests
+        run: npm run test:rules
+
+  verify-android-universal:
+    name: Universal Android Test & Debug Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Verify or Restore app/google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, sys
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          target = "app/google-services.json"
+          if raw:
+              data = raw if raw.startswith("{") else base64.b64decode(raw, validate=True).decode("utf-8")
+              with open(target, "w", encoding="utf-8") as f:
+                  f.write(data.rstrip() + "\n")
+              os.chmod(target, 0o600)
+          elif not os.path.isfile(target):
+              print("ERROR: Missing app/google-services.json and GOOGLE_SERVICES_JSON secret.", file=sys.stderr)
+              sys.exit(1)
+          cfg = json.load(open(target, encoding="utf-8"))
+          assert any(
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.sogo.chatandmeet"
+              for c in cfg.get("client", [])
+          ), "Package com.sogo.chatandmeet missing in google-services.json"
+          print("Verified google-services.json for com.sogo.chatandmeet.")
+          PY
+
+      - name: Prepare Debug Keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, subprocess
+          raw = os.environ.get("DEBUG_KEYSTORE_BASE64", "").strip()
+          if raw:
+              with open("debug.keystore", "wb") as f:
+                  f.write(base64.b64decode(raw, validate=True))
+              os.chmod("debug.keystore", 0o600)
+          elif not os.path.isfile("debug.keystore"):
+              subprocess.run([
+                  "keytool", "-genkey", "-v", "-keystore", "debug.keystore",
+                  "-storepass", "android", "-alias", "androiddebugkey",
+                  "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048",
+                  "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US"
+              ], check=True)
+          PY
+
+      - name: Configure Optional WebRTC TURN Credentials (.env)
+        env:
+          WEBRTC_TURN_URL: ${{ secrets.WEBRTC_TURN_URL }}
+          WEBRTC_TURN_USERNAME: ${{ secrets.WEBRTC_TURN_USERNAME }}
+          WEBRTC_TURN_CREDENTIAL: ${{ secrets.WEBRTC_TURN_CREDENTIAL }}
+        run: |
+          python3 - <<'PY'
+          import os
+          url = os.environ.get("WEBRTC_TURN_URL", "").strip()
+          user = os.environ.get("WEBRTC_TURN_USERNAME", "").strip()
+          cred = os.environ.get("WEBRTC_TURN_CREDENTIAL", "").strip()
+          if url and user and cred:
+              with open(".env", "w", encoding="utf-8") as f:
+                  f.write(f"WEBRTC_TURN_URL={url}\n")
+                  f.write(f"WEBRTC_TURN_USERNAME={user}\n")
+                  f.write(f"WEBRTC_TURN_CREDENTIAL={cred}\n")
+              os.chmod(".env", 0o600)
+              print("Configured TURN relay variables for build.")
+          else:
+              print("Notice: WebRTC TURN secrets unset; using STUN-only fallback.")
+          PY
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
+          cache-provider: 'basic'
+
+      - name: Run Full Non-Emulator Android Unit Tests & Assemble Debug APK
+        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true :app:assembleDebug --no-daemon --console=plain
+
+      - name: Compute Debug APK Checksum
+        run: sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Test Reports & Debug APK Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: universal-debug-verification
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14

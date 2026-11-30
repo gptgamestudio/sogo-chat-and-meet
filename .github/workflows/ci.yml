@@ -161,4 +161,4 @@ jobs:
           cache-provider: 'basic'
 
       - name: Run non-emulator unit tests and assemble Debug APK
-        run: gradle :app:testDebugUnitTest --tests '*ModelsSerializationTest*' --tests '*MemberProfileSetupScreenTest*' --tests '*AuthComponentsTest*' --tests '*AuthValidatingCardTest*' --tests '*FirebaseAuthListenerTest*' --tests '*ExampleUnitTest*' --tests 'com.example.ads.AdMobManagerTest' --tests 'com.example.RegressionRepairsTest' assembleDebug --console=plain
+        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true :app:assembleDebug --no-daemon --console=plain

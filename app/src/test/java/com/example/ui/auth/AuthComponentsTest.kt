@@ -43,7 +43,7 @@ import java.util.concurrent.Executor
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE)
+@Config(sdk = [35], manifest = Config.NONE)
 class AuthComponentsTest {
 
     private class FakeFailingCredentialManager(

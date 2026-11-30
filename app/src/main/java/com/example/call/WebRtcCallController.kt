@@ -3,15 +3,18 @@ package com.example.call
 import android.app.Application
 import android.content.Context
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.R
 import com.example.data.model.CallSession
 import com.example.data.model.UserProfile
 import com.example.data.repository.SogoDataSource
 import com.example.data.repository.SogoRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +48,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -73,12 +77,23 @@ data class ActiveCallUiState(
     val errorMessage: String? = null,
     val eglContext: EglBase.Context? = null,
     val localVideoTrack: VideoTrack? = null,
-    val remoteVideoTrack: VideoTrack? = null
+    val remoteVideoTrack: VideoTrack? = null,
+    val hasTurnConfigured: Boolean = false,
+    val iceStatusLabel: String = "",
+    val iceGatheringState: String = "",
+    val iceConnectionState: String = "",
+    val peerConnectionState: String = "",
+    val gatheredCandidatesCount: Int = 0
 )
 
 class CallViewModel(
     application: Application,
-    private val repository: SogoDataSource
+    private val repository: SogoDataSource,
+    private val outgoingRingTimeoutMs: Long = OUTGOING_RING_TIMEOUT_MS,
+    private val incomingRingTimeoutMs: Long = INCOMING_RING_TIMEOUT_MS,
+    private val connectingTimeoutMs: Long = CONNECTING_TIMEOUT_MS,
+    private val iceReconnectTimeoutMs: Long = ICE_RECONNECT_TIMEOUT_MS,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(application, SogoRepository(application))
@@ -98,12 +113,18 @@ class CallViewModel(
 
     private var iceObserverJob: Job? = null
     private var iceReconnectJob: Job? = null
+    private var ringTimeoutJob: Job? = null
+    private var connectingTimeoutJob: Job? = null
     private var timerJob: Job? = null
     private var endedResetJob: Job? = null
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val processedCandidateIds = Collections.synchronizedSet(mutableSetOf<String>())
     private val pendingRemoteCandidates = Collections.synchronizedList(mutableListOf<IceCandidate>())
     private val dismissedCallIds = Collections.synchronizedSet(mutableSetOf<String>())
+    private val isStartingCall = AtomicBoolean(false)
+    private val activeNetworks = Collections.synchronizedSet(mutableSetOf<Network>())
 
     @Volatile
     private var isRemoteDescriptionSet = false
@@ -119,6 +140,9 @@ class CallViewModel(
 
     @Volatile
     private var blockedUserIds: Set<String> = emptySet()
+
+    @Volatile
+    private var turnConfiguredForSession: Boolean = false
 
     private var previousAudioMode: Int? = null
     private var previousSpeakerState: Boolean? = null
@@ -143,6 +167,13 @@ class CallViewModel(
                             currentSession.callerId
                         }
                         if (blocked.contains(otherUid)) {
+                            val blockingCallId = activeCallId ?: currentSession.callId
+                            if (blockingCallId.isNotBlank()) {
+                                IncomingCallNotificationHelper.cancelCallNotification(
+                                    getApplication(),
+                                    blockingCallId
+                                )
+                            }
                             teardownWebRtcAndReset()
                         }
                     }
@@ -176,6 +207,7 @@ class CallViewModel(
         if (currentCallId != null) {
             val match = sessions.firstOrNull { it.callId == currentCallId }
             if (match == null || match.status == "ENDED" || match.status == "DECLINED") {
+                IncomingCallNotificationHelper.cancelCallNotification(getApplication(), currentCallId)
                 val declined = match?.status == "DECLINED"
                 val endNotice = if (declined) {
                     "Call was declined."
@@ -196,13 +228,15 @@ class CallViewModel(
                 !isAnswerApplied
             ) {
                 isAnswerApplied = true
+                ringTimeoutJob?.cancel()
+                ringTimeoutJob = null
                 applyRemoteAnswer(match)
             }
             return
         }
 
-        // Only surface new incoming ringing calls when currently IDLE
-        if (currentPhase == CallPhase.IDLE) {
+        // Only surface new incoming ringing calls when currently IDLE and not starting an outgoing call
+        if (currentPhase == CallPhase.IDLE && !isStartingCall.get()) {
             val nowMs = System.currentTimeMillis()
             val incoming = sessions
                 .filter { session ->
@@ -216,24 +250,108 @@ class CallViewModel(
                 .maxByOrNull { it.createdAt?.toDate()?.time ?: nowMs }
 
             if (incoming != null) {
-                activeCallId = incoming.callId
-                activeParticipants = incoming.participantUids
-                _uiState.value = ActiveCallUiState(
-                    phase = CallPhase.RINGING_INCOMING,
-                    callSession = incoming,
-                    callType = incoming.callType,
-                    peerName = incoming.callerName,
-                    peerPhotoUrl = incoming.callerPhotoUrl,
-                    isIncoming = true,
-                    isMuted = false,
-                    isSpeakerOn = incoming.callType == "VIDEO",
-                    isVideoEnabled = incoming.callType == "VIDEO",
-                    statusLabel = if (incoming.callType == "VIDEO") {
-                        "Incoming Free Video Call..."
-                    } else {
-                        "Incoming Free Voice Call..."
-                    }
-                )
+                presentIncomingCallSession(incoming)
+            }
+        }
+    }
+
+    private fun presentIncomingCallSession(incoming: CallSession) {
+        activeCallId = incoming.callId
+        activeParticipants = incoming.participantUids
+        val icePreview = IceServerConfig.resolveFromBuildConfig(getApplication())
+        turnConfiguredForSession = icePreview.hasConfiguredTurnRelay
+        _uiState.value = ActiveCallUiState(
+            phase = CallPhase.RINGING_INCOMING,
+            callSession = incoming,
+            callType = incoming.callType,
+            peerName = incoming.callerName,
+            peerPhotoUrl = incoming.callerPhotoUrl,
+            isIncoming = true,
+            isMuted = false,
+            isSpeakerOn = incoming.callType == "VIDEO",
+            isVideoEnabled = incoming.callType == "VIDEO",
+            statusLabel = if (incoming.callType == "VIDEO") {
+                "Incoming Free Video Call..."
+            } else {
+                "Incoming Free Voice Call..."
+            },
+            hasTurnConfigured = icePreview.hasConfiguredTurnRelay,
+            iceStatusLabel = if (icePreview.hasConfiguredTurnRelay) "STUN + TURN Ready" else "STUN Ready"
+        )
+        startIncomingRingTimeout(incoming.callId)
+    }
+
+    fun focusIncomingCallFromNotification(
+        callId: String,
+        callerId: String,
+        autoAction: String? = null
+    ) {
+        val cleanCallId = callId.trim()
+        val cleanCallerId = callerId.trim()
+        if (cleanCallId.isBlank() || cleanCallerId.isBlank()) return
+
+        val myUid = repository.getCurrentUserId()
+        if (myUid.isNullOrBlank()) {
+            _uiState.update { it.copy(errorMessage = "Sign in with Google to answer incoming calls.") }
+            return
+        }
+
+        if (blockedUserIds.contains(cleanCallerId)) {
+            IncomingCallNotificationHelper.cancelCallNotification(getApplication(), cleanCallId)
+            return
+        }
+
+        // Prevent notification taps from interrupting an unrelated live call
+        val existingCallId = activeCallId
+        val existingPhase = _uiState.value.phase
+        if (existingCallId != null &&
+            existingCallId != cleanCallId &&
+            existingPhase != CallPhase.IDLE &&
+            existingPhase != CallPhase.ENDED
+        ) {
+            _uiState.update {
+                it.copy(errorMessage = "Another call is already active on this device.")
+            }
+            return
+        }
+
+        if (existingCallId == cleanCallId && existingPhase == CallPhase.RINGING_INCOMING) {
+            IncomingCallNotificationHelper.cancelCallNotification(getApplication(), cleanCallId)
+            if (autoAction == IncomingCallNotificationHelper.ACTION_DECLINE) {
+                declineIncomingCall()
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            val session = withContext(ioDispatcher) {
+                repository.fetchCallSessionById(cleanCallId)
+            }
+            val nowMs = System.currentTimeMillis()
+            val createdMs = session?.createdAt?.toDate()?.time
+            val isExpired = createdMs != null && (nowMs - createdMs) > MAX_RING_AGE_MS
+
+            if (session == null ||
+                session.calleeId != myUid ||
+                session.callerId != cleanCallerId ||
+                session.status != "RINGING" ||
+                isExpired ||
+                session.offerSdp.isBlank()
+            ) {
+                dismissedCallIds.add(cleanCallId)
+                IncomingCallNotificationHelper.cancelCallNotification(getApplication(), cleanCallId)
+                _uiState.update {
+                    it.copy(errorMessage = "That incoming call has already ended or expired.")
+                }
+                return@launch
+            }
+
+            IncomingCallNotificationHelper.cancelCallNotification(getApplication(), cleanCallId)
+            if (_uiState.value.phase == CallPhase.IDLE && activeCallId == null && !isStartingCall.get()) {
+                presentIncomingCallSession(session)
+                if (autoAction == IncomingCallNotificationHelper.ACTION_DECLINE) {
+                    declineIncomingCall()
+                }
             }
         }
     }
@@ -254,7 +372,18 @@ class CallViewModel(
             _uiState.update { it.copy(errorMessage = "Calls are restricted with a blocked user.") }
             return
         }
-        if (_uiState.value.phase != CallPhase.IDLE && _uiState.value.phase != CallPhase.ENDED) return
+
+        val currentPhase = _uiState.value.phase
+        if ((currentPhase != CallPhase.IDLE && currentPhase != CallPhase.ENDED) ||
+            activeCallId != null ||
+            !isStartingCall.compareAndSet(false, true)
+        ) {
+            _uiState.update {
+                it.copy(errorMessage = "A call is already active. End the current call first.")
+            }
+            return
+        }
+
         endedResetJob?.cancel()
         endedResetJob = null
 
@@ -269,6 +398,9 @@ class CallViewModel(
         processedCandidateIds.clear()
         pendingRemoteCandidates.clear()
 
+        val iceConfig = IceServerConfig.resolveFromBuildConfig(getApplication())
+        turnConfiguredForSession = iceConfig.hasConfiguredTurnRelay
+
         _uiState.value = ActiveCallUiState(
             phase = CallPhase.CALLING,
             callType = normalizedType,
@@ -278,19 +410,22 @@ class CallViewModel(
             isMuted = false,
             isSpeakerOn = normalizedType == "VIDEO",
             isVideoEnabled = normalizedType == "VIDEO",
-            statusLabel = "Calling ${callee.displayName}..."
+            statusLabel = "Calling ${callee.displayName}...",
+            hasTurnConfigured = iceConfig.hasConfiguredTurnRelay,
+            iceStatusLabel = if (iceConfig.hasConfiguredTurnRelay) "STUN + TURN Relay" else "STUN P2P"
         )
 
         viewModelScope.launch {
             try {
+                registerNetworkCallback()
                 configureAudioForCall(speakerOn = normalizedType == "VIDEO")
-                initPeerConnection(enableVideo = normalizedType == "VIDEO")
+                initPeerConnection(enableVideo = normalizedType == "VIDEO", iceConfig = iceConfig)
 
                 val pc = peerConnection ?: throw IllegalStateException("Could not initialize call engine.")
                 val offer = createSdpOffer(pc, enableVideo = normalizedType == "VIDEO")
                 setLocalSdp(pc, offer)
 
-                val createdCallId = withContext(Dispatchers.IO) {
+                val createdCallId = withContext(ioDispatcher) {
                     repository.createCallSession(
                         callee = callee,
                         callerName = callerName,
@@ -300,16 +435,18 @@ class CallViewModel(
                     )
                 }
 
-                // User may have cancelled while offer/doc creation was in flight
+                // Caller may have cancelled while offer/doc creation was in flight
                 if (_uiState.value.phase == CallPhase.IDLE || _uiState.value.phase == CallPhase.ENDED) {
-                    withContext(Dispatchers.IO) {
+                    withContext(ioDispatcher) {
                         runCatching { repository.updateCallStatus(createdCallId, "ENDED") }
                     }
+                    releaseWebRtcResources()
                     return@launch
                 }
 
                 activeCallId = createdCallId
                 startObservingRemoteCandidates(createdCallId)
+                startOutgoingRingTimeout(createdCallId, callee.displayName)
                 _uiState.update {
                     it.copy(
                         phase = CallPhase.RINGING_OUTGOING,
@@ -323,6 +460,8 @@ class CallViewModel(
                 teardownWebRtcAndReset(
                     errorNotice = e.message ?: "Unable to start free call. Please try again."
                 )
+            } finally {
+                isStartingCall.set(false)
             }
         }
     }
@@ -332,6 +471,10 @@ class CallViewModel(
         if (_uiState.value.phase != CallPhase.RINGING_INCOMING) return
 
         val callId = session.callId
+        IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = null
+
         val enableVideo = session.callType == "VIDEO"
         activeCallId = callId
         activeParticipants = session.participantUids
@@ -339,19 +482,26 @@ class CallViewModel(
         processedCandidateIds.clear()
         pendingRemoteCandidates.clear()
 
+        val iceConfig = IceServerConfig.resolveFromBuildConfig(getApplication())
+        turnConfiguredForSession = iceConfig.hasConfiguredTurnRelay
+
         _uiState.update {
             it.copy(
                 phase = CallPhase.CONNECTING,
                 isSpeakerOn = enableVideo,
                 isVideoEnabled = enableVideo,
-                statusLabel = "Connecting live call..."
+                statusLabel = "Connecting live call...",
+                hasTurnConfigured = iceConfig.hasConfiguredTurnRelay,
+                iceStatusLabel = if (iceConfig.hasConfiguredTurnRelay) "STUN + TURN Relay" else "STUN P2P"
             )
         }
+        startConnectingTimeout(callId)
 
         viewModelScope.launch {
             try {
+                registerNetworkCallback()
                 configureAudioForCall(speakerOn = enableVideo)
-                initPeerConnection(enableVideo = enableVideo)
+                initPeerConnection(enableVideo = enableVideo, iceConfig = iceConfig)
 
                 val pc = peerConnection ?: throw IllegalStateException("Could not initialize call engine.")
                 val remoteOffer = SessionDescription(SessionDescription.Type.OFFER, session.offerSdp)
@@ -362,22 +512,26 @@ class CallViewModel(
                 val answer = createSdpAnswer(pc)
                 setLocalSdp(pc, answer)
 
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     repository.answerCallSession(callId, answer.description)
                 }
                 startObservingRemoteCandidates(callId)
                 startCallTimerIfNeeded()
                 _uiState.update {
-                    it.copy(
-                        phase = CallPhase.CONNECTED,
-                        statusLabel = "Connected • Free P2P Call"
-                    )
+                    if (it.phase == CallPhase.CONNECTING) {
+                        it.copy(
+                            phase = CallPhase.CONNECTED,
+                            statusLabel = "Connected • Free P2P Call"
+                        )
+                    } else it
                 }
+                connectingTimeoutJob?.cancel()
+                connectingTimeoutJob = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to answer incoming call", e)
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     runCatching { repository.updateCallStatus(callId, "ENDED") }
                 }
                 teardownWebRtcAndReset(
@@ -387,20 +541,22 @@ class CallViewModel(
         }
     }
 
-    fun declineIncomingCall() {
+    fun declineIncomingCall(errorNotice: String? = null) {
         val callId = _uiState.value.callSession?.callId ?: activeCallId ?: return
         dismissedCallIds.add(callId)
-        viewModelScope.launch(Dispatchers.IO) {
+        IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
+        viewModelScope.launch(ioDispatcher) {
             runCatching { repository.updateCallStatus(callId, "DECLINED") }
         }
-        teardownWebRtcAndReset()
+        teardownWebRtcAndReset(errorNotice = errorNotice)
     }
 
     fun endCurrentCall() {
         val callId = activeCallId ?: _uiState.value.callSession?.callId
         if (callId != null) {
             dismissedCallIds.add(callId)
-            viewModelScope.launch(Dispatchers.IO) {
+            IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
+            viewModelScope.launch(ioDispatcher) {
                 runCatching { repository.updateCallStatus(callId, "ENDED") }
             }
         }
@@ -448,6 +604,61 @@ class CallViewModel(
         _uiState.update { it.copy(errorMessage = message) }
     }
 
+    private fun startOutgoingRingTimeout(callId: String, peerName: String) {
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = viewModelScope.launch {
+            delay(outgoingRingTimeoutMs)
+            val state = _uiState.value
+            if (activeCallId == callId &&
+                (state.phase == CallPhase.CALLING || state.phase == CallPhase.RINGING_OUTGOING)
+            ) {
+                dismissedCallIds.add(callId)
+                teardownWebRtcAndShowEnded(
+                    statusText = "No Answer",
+                    errorNotice = "No answer from ${peerName.ifBlank { "member" }}."
+                )
+                viewModelScope.launch(ioDispatcher) {
+                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                }
+            }
+        }
+    }
+
+    private fun startIncomingRingTimeout(callId: String) {
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = viewModelScope.launch {
+            delay(incomingRingTimeoutMs)
+            if (activeCallId == callId && _uiState.value.phase == CallPhase.RINGING_INCOMING) {
+                dismissedCallIds.add(callId)
+                IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
+                teardownWebRtcAndShowEnded(
+                    statusText = "Missed Call",
+                    errorNotice = "Missed incoming call."
+                )
+                viewModelScope.launch(ioDispatcher) {
+                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                }
+            }
+        }
+    }
+
+    private fun startConnectingTimeout(callId: String) {
+        connectingTimeoutJob?.cancel()
+        connectingTimeoutJob = viewModelScope.launch {
+            delay(connectingTimeoutMs)
+            if (activeCallId == callId && _uiState.value.phase == CallPhase.CONNECTING) {
+                dismissedCallIds.add(callId)
+                teardownWebRtcAndShowEnded(
+                    statusText = "Connection Failed",
+                    errorNotice = "Call connection timed out. Please check your network or TURN relay settings."
+                )
+                viewModelScope.launch(ioDispatcher) {
+                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                }
+            }
+        }
+    }
+
     private fun applyRemoteAnswer(session: CallSession) {
         val pc = peerConnection ?: return
         val answerText = session.answerSdp ?: return
@@ -461,17 +672,22 @@ class CallViewModel(
                         statusLabel = "Connecting media stream..."
                     )
                 }
+                startConnectingTimeout(session.callId)
                 val remoteAnswer = SessionDescription(SessionDescription.Type.ANSWER, answerText)
                 setRemoteSdp(pc, remoteAnswer)
                 isRemoteDescriptionSet = true
                 drainPendingRemoteCandidates(pc)
                 startCallTimerIfNeeded()
                 _uiState.update {
-                    it.copy(
-                        phase = CallPhase.CONNECTED,
-                        statusLabel = "Connected • Free P2P Call"
-                    )
+                    if (it.phase == CallPhase.CONNECTING) {
+                        it.copy(
+                            phase = CallPhase.CONNECTED,
+                            statusLabel = "Connected • Free P2P Call"
+                        )
+                    } else it
                 }
+                connectingTimeoutJob?.cancel()
+                connectingTimeoutJob = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -526,7 +742,164 @@ class CallViewModel(
         }
     }
 
-    private fun initPeerConnection(enableVideo: Boolean) {
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                activeNetworks.add(network)
+                handleNetworkAvailabilityChanged(isAvailable = true)
+            }
+
+            override fun onLost(network: Network) {
+                activeNetworks.remove(network)
+                if (activeNetworks.isEmpty()) {
+                    handleNetworkAvailabilityChanged(isAvailable = false)
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }.onFailure {
+            Log.w(TAG, "Could not register network callback: ${it.message}")
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        activeNetworks.clear()
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(callback)
+        }
+    }
+
+    internal fun handleNetworkAvailabilityChanged(isAvailable: Boolean) {
+        val callId = activeCallId ?: return
+        val currentPhase = _uiState.value.phase
+        if (currentPhase == CallPhase.IDLE || currentPhase == CallPhase.ENDED) return
+
+        if (isAvailable) {
+            iceReconnectJob?.cancel()
+            iceReconnectJob = null
+            _uiState.update { state ->
+                val restoredIceLabel = if (state.hasTurnConfigured) "STUN + TURN Relay" else "STUN P2P"
+                val restoredStatus = if (state.phase == CallPhase.CONNECTED) {
+                    "Connected • Free P2P Call"
+                } else {
+                    state.statusLabel
+                }
+                state.copy(
+                    statusLabel = restoredStatus,
+                    iceStatusLabel = restoredIceLabel
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    statusLabel = "Network lost — waiting to reconnect...",
+                    iceStatusLabel = "Offline — Waiting for Network"
+                )
+            }
+            scheduleIceReconnectTimeout(
+                callId = callId,
+                errorNotice = "Call ended: device lost internet connectivity."
+            )
+        }
+    }
+
+    internal fun handleIceConnectionStateChanged(newState: PeerConnection.IceConnectionState?) {
+        if (newState == null) return
+        val callId = activeCallId ?: return
+        _uiState.update { it.copy(iceConnectionState = newState.name) }
+
+        when (newState) {
+            PeerConnection.IceConnectionState.CHECKING -> {
+                _uiState.update { state ->
+                    if (state.phase == CallPhase.CONNECTING || state.phase == CallPhase.CONNECTED) {
+                        state.copy(iceStatusLabel = "Negotiating ICE Path...")
+                    } else state
+                }
+            }
+
+            PeerConnection.IceConnectionState.CONNECTED,
+            PeerConnection.IceConnectionState.COMPLETED -> {
+                iceReconnectJob?.cancel()
+                iceReconnectJob = null
+                ringTimeoutJob?.cancel()
+                ringTimeoutJob = null
+                connectingTimeoutJob?.cancel()
+                connectingTimeoutJob = null
+                viewModelScope.launch {
+                    startCallTimerIfNeeded()
+                    _uiState.update { state ->
+                        if (state.phase != CallPhase.IDLE && state.phase != CallPhase.ENDED) {
+                            state.copy(
+                                phase = CallPhase.CONNECTED,
+                                statusLabel = "Connected • Free P2P Call",
+                                iceStatusLabel = if (state.hasTurnConfigured) "STUN + TURN Relay" else "STUN P2P"
+                            )
+                        } else state
+                    }
+                }
+            }
+
+            PeerConnection.IceConnectionState.DISCONNECTED,
+            PeerConnection.IceConnectionState.FAILED -> {
+                val hint = if (turnConfiguredForSession) {
+                    "Call ended: peer network unreachable. Please try again."
+                } else {
+                    "Call ended: peer network unreachable (strict NAT/Wi-Fi without TURN relay)."
+                }
+                viewModelScope.launch {
+                    _uiState.update {
+                        it.copy(
+                            statusLabel = "Reconnecting network...",
+                            iceStatusLabel = "Reconnecting ICE..."
+                        )
+                    }
+                }
+                scheduleIceReconnectTimeout(callId = callId, errorNotice = hint)
+            }
+
+            PeerConnection.IceConnectionState.CLOSED -> {
+                iceReconnectJob?.cancel()
+                iceReconnectJob = null
+            }
+
+            PeerConnection.IceConnectionState.NEW -> Unit
+        }
+    }
+
+    private fun scheduleIceReconnectTimeout(callId: String, errorNotice: String) {
+        if (iceReconnectJob?.isActive == true) return
+        iceReconnectJob = viewModelScope.launch {
+            delay(iceReconnectTimeoutMs)
+            val currentPhase = _uiState.value.phase
+            if (activeCallId == callId && currentPhase != CallPhase.IDLE && currentPhase != CallPhase.ENDED) {
+                dismissedCallIds.add(callId)
+                teardownWebRtcAndShowEnded(
+                    statusText = "Call Ended",
+                    errorNotice = errorNotice
+                )
+                viewModelScope.launch(ioDispatcher) {
+                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                }
+            }
+        }
+    }
+
+    internal fun triggerTestIncomingCallSession(session: CallSession) {
+        handleSessionsSnapshot(listOf(session))
+    }
+
+    private fun initPeerConnection(
+        enableVideo: Boolean,
+        iceConfig: ResolvedIceConfiguration
+    ) {
         val appContext = getApplication<Application>().applicationContext
 
         val egl = EglBase.create()
@@ -546,76 +919,39 @@ class CallViewModel(
             .createPeerConnectionFactory()
         peerConnectionFactory = factory
 
-        val iceServers = buildList {
-            add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
-            add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer())
-            add(PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer())
-            add(PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer())
-            add(PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer())
-            val turnUrl = runCatching { appContext.getString(R.string.webrtc_turn_url).trim() }.getOrDefault("")
-            if (turnUrl.isNotBlank()) {
-                val turnUser = runCatching { appContext.getString(R.string.webrtc_turn_username).trim() }.getOrDefault("")
-                val turnCred = runCatching { appContext.getString(R.string.webrtc_turn_credential).trim() }.getOrDefault("")
-                val builder = PeerConnection.IceServer.builder(turnUrl)
-                if (turnUser.isNotBlank()) builder.setUsername(turnUser)
-                if (turnCred.isNotBlank()) builder.setPassword(turnCred)
-                add(builder.createIceServer())
-            }
-        }
-        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-        }
+        Log.d(TAG, "Initializing PeerConnection with ICE config: ${iceConfig.redactedSummary}")
+        iceConfig.diagnosticNote?.let { note -> Log.w(TAG, note) }
+        val rtcConfig = IceServerConfig.buildRtcConfiguration(iceConfig)
 
         val observer = object : PeerConnection.Observer {
             override fun onSignalingChange(newState: PeerConnection.SignalingState?) = Unit
+
             override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState?) {
-                if (newState == PeerConnection.IceConnectionState.CONNECTED ||
-                    newState == PeerConnection.IceConnectionState.COMPLETED
-                ) {
-                    iceReconnectJob?.cancel()
-                    iceReconnectJob = null
-                    viewModelScope.launch {
-                        startCallTimerIfNeeded()
-                        _uiState.update {
-                            if (it.phase != CallPhase.IDLE && it.phase != CallPhase.ENDED) {
-                                it.copy(phase = CallPhase.CONNECTED, statusLabel = "Connected • Free P2P Call")
-                            } else it
-                        }
-                    }
-                } else if (newState == PeerConnection.IceConnectionState.FAILED ||
-                    newState == PeerConnection.IceConnectionState.DISCONNECTED
-                ) {
-                    viewModelScope.launch {
-                        _uiState.update {
-                            it.copy(statusLabel = "Reconnecting network...")
-                        }
-                    }
-                    if (iceReconnectJob?.isActive != true) {
-                        iceReconnectJob = viewModelScope.launch {
-                            delay(ICE_RECONNECT_TIMEOUT_MS)
-                            val callId = activeCallId
-                            if (callId != null && _uiState.value.phase != CallPhase.IDLE && _uiState.value.phase != CallPhase.ENDED) {
-                                runCatching { repository.updateCallStatus(callId, "ENDED") }
-                                teardownWebRtcAndShowEnded(
-                                    statusText = "Call Ended",
-                                    errorNotice = "Call ended: peer network unreachable (strict NAT/Wi-Fi). Please try again."
-                                )
-                            }
-                        }
-                    }
+                handleIceConnectionStateChanged(newState)
+            }
+
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                if (newState != null) {
+                    _uiState.update { it.copy(peerConnectionState = newState.name) }
                 }
             }
 
             override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-            override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState?) = Unit
+
+            override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState?) {
+                if (newState != null) {
+                    _uiState.update { it.copy(iceGatheringState = newState.name) }
+                    Log.d(TAG, "ICE gathering state -> ${newState.name}")
+                }
+            }
 
             override fun onIceCandidate(candidate: IceCandidate?) {
                 if (candidate == null) return
                 val callId = activeCallId ?: return
                 val participants = activeParticipants
                 if (participants.size != 2) return
-                viewModelScope.launch(Dispatchers.IO) {
+                _uiState.update { it.copy(gatheredCandidatesCount = it.gatheredCandidatesCount + 1) }
+                viewModelScope.launch(ioDispatcher) {
                     repository.addIceCandidate(
                         callId = callId,
                         participantUids = participants,
@@ -752,9 +1088,11 @@ class CallViewModel(
                 if (sdp != null && cont.isActive) cont.resume(sdp)
                 else if (cont.isActive) cont.resumeWithException(IllegalStateException("Null SDP offer"))
             }
+
             override fun onCreateFailure(error: String?) {
                 if (cont.isActive) cont.resumeWithException(IllegalStateException(error ?: "Create offer failed"))
             }
+
             override fun onSetSuccess() = Unit
             override fun onSetFailure(error: String?) = Unit
         }, constraints)
@@ -771,9 +1109,11 @@ class CallViewModel(
                     if (sdp != null && cont.isActive) cont.resume(sdp)
                     else if (cont.isActive) cont.resumeWithException(IllegalStateException("Null SDP answer"))
                 }
+
                 override fun onCreateFailure(error: String?) {
                     if (cont.isActive) cont.resumeWithException(IllegalStateException(error ?: "Create answer failed"))
                 }
+
                 override fun onSetSuccess() = Unit
                 override fun onSetFailure(error: String?) = Unit
             }, constraints)
@@ -785,9 +1125,11 @@ class CallViewModel(
                 override fun onSetSuccess() {
                     if (cont.isActive) cont.resume(Unit)
                 }
+
                 override fun onSetFailure(error: String?) {
                     if (cont.isActive) cont.resumeWithException(IllegalStateException(error ?: "Set local SDP failed"))
                 }
+
                 override fun onCreateSuccess(p0: SessionDescription?) = Unit
                 override fun onCreateFailure(p0: String?) = Unit
             }, sdp)
@@ -799,24 +1141,34 @@ class CallViewModel(
                 override fun onSetSuccess() {
                     if (cont.isActive) cont.resume(Unit)
                 }
+
                 override fun onSetFailure(error: String?) {
                     if (cont.isActive) cont.resumeWithException(IllegalStateException(error ?: "Set remote SDP failed"))
                 }
+
                 override fun onCreateSuccess(p0: SessionDescription?) = Unit
                 override fun onCreateFailure(p0: String?) = Unit
             }, sdp)
         }
 
     private fun releaseWebRtcResources() {
+        unregisterNetworkCallback()
+
         iceObserverJob?.cancel()
         iceObserverJob = null
         iceReconnectJob?.cancel()
         iceReconnectJob = null
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = null
+        connectingTimeoutJob?.cancel()
+        connectingTimeoutJob = null
         timerJob?.cancel()
         timerJob = null
 
+        isStartingCall.set(false)
         activeCallId = null
         activeParticipants = emptyList()
+        turnConfiguredForSession = false
         isRemoteDescriptionSet = false
         isAnswerApplied = false
         processedCandidateIds.clear()
@@ -895,8 +1247,9 @@ class CallViewModel(
     override fun onCleared() {
         val remainingId = activeCallId
         if (remainingId != null) {
+            IncomingCallNotificationHelper.cancelCallNotification(getApplication(), remainingId)
             runCatching {
-                kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                kotlinx.coroutines.runBlocking(ioDispatcher) {
                     runCatching { repository.updateCallStatus(remainingId, "ENDED") }
                 }
             }
@@ -908,6 +1261,9 @@ class CallViewModel(
     companion object {
         private const val TAG = "SogoWebRtcCall"
         private const val MAX_RING_AGE_MS = 5 * 60 * 1000L
+        private const val OUTGOING_RING_TIMEOUT_MS = 45_000L
+        private const val INCOMING_RING_TIMEOUT_MS = 50_000L
+        private const val CONNECTING_TIMEOUT_MS = 22_000L
         private const val ICE_RECONNECT_TIMEOUT_MS = 18_000L
         private const val ENDED_BANNER_DURATION_MS = 1_600L
     }

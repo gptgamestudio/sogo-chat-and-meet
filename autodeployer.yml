@@ -1,0 +1,71 @@
+version: "1.0"
+
+project:
+  name: "Sogo Chat & Meet"
+  repository: "https://github.com/gptgamestudio/sogo-chat-and-meet"
+  platform: "android"
+  language: "kotlin"
+  ui_framework: "jetpack-compose"
+  build_system: "gradle-kts"
+  package_id: "com.sogo.chatandmeet"
+  namespace: "com.example"
+  min_sdk: 24
+  target_sdk: 36
+  compile_sdk: "36.1"
+  version_code: 1
+  version_name: "1.0"
+
+firebase:
+  project_id: "gen-lang-client-0431487205"
+  project_number: "492343241434"
+  billing_plan: "SPARK"
+  firestore_database_id: "ai-studio-android-sogochat-d6957863-dbb1-4924-8f85-bce544f69089"
+  owner_email: "gptgamestudioph@gmail.com"
+  auto_deploy_rules: false
+  safe_firestore_deploy_command: "firebase deploy --only firestore:rules --project gen-lang-client-0431487205"
+  blocked_targets:
+    - "storage.rules" # References (default) database instead of named Firestore DB
+    - "functions"     # Requires Blaze billing plan; project enforces Spark ($0/mo)
+
+verification:
+  android_unit_tests: "gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain"
+  android_debug_build: "gradle :app:assembleDebug --no-daemon --console=plain"
+  admin_tools_tests: "node --test admin-tools/owner-security.test.js"
+  firebase_rules_tests: "npm run test:rules"
+
+ci_cd:
+  workflows:
+    - ".github/workflows/ci.yml"
+    - ".github/workflows/universal-build.yml"
+    - ".github/workflows/publish-apk.yml"
+    - ".github/workflows/android-apk-update.yml"
+
+distribution:
+  direct_apk:
+    enabled: true
+    provider: "github-releases"
+    artifact_name: "SOGO-CHAT-AND-MEET.apk"
+    metadata_file: "app-update.json"
+    release_tag: "latest"
+  google_play:
+    enabled_when_configured: true
+    artifact_name: "SOGO-CHAT-AND-MEET.aab"
+    requires_secret: "PLAY_STORE_SERVICE_ACCOUNT_JSON"
+    default_track: "internal"
+
+required_secrets_names_only:
+  firebase_config:
+    - "GOOGLE_SERVICES_JSON"
+  android_signing:
+    - "DEBUG_KEYSTORE_BASE64"
+    - "RELEASE_KEYSTORE_BASE64"
+    - "STORE_PASSWORD"
+    - "KEY_PASSWORD"
+  monetization:
+    - "ADMOB_BANNER_UNIT_ID"
+  webrtc_turn_optional:
+    - "WEBRTC_TURN_URL"
+    - "WEBRTC_TURN_USERNAME"
+    - "WEBRTC_TURN_CREDENTIAL"
+  play_store_optional:
+    - "PLAY_STORE_SERVICE_ACCOUNT_JSON"

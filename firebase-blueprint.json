@@ -270,6 +270,19 @@
       },
       "required": ["candidateId", "senderId", "participantUids", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
     },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Owner-only Firebase Cloud Messaging device token used for incoming call push notifications",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string" },
+        "userId": { "type": "string" },
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ANDROID"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenId", "userId", "token", "platform", "updatedAt"]
+    },
     "ActivityPost": {
       "title": "ActivityPost",
       "type": "object",
@@ -324,6 +337,7 @@
     "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
     "/users/{userId}/activity_reactions/{postId}": { "schema": { "$ref": "#/entities/ActivityReaction" } },
     "/users/{userId}/gallery_photos/{photoId}": { "schema": { "$ref": "#/entities/GalleryPhoto" } },
+    "/users/{userId}/fcm_tokens/{tokenId}": { "schema": { "$ref": "#/entities/FcmToken" } },
     "/user_presence/{userId}": { "schema": { "$ref": "#/entities/UserPresence" } },
     "/conversations/{conversationId}": { "schema": { "$ref": "#/entities/Conversation" } },
     "/conversations/{conversationId}/messages/{messageId}": { "schema": { "$ref": "#/entities/Message" } },

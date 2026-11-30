@@ -184,6 +184,28 @@ service cloud.firestore {
 
         allow delete: if (isOwner(userId) || isVerifiedOwner()) && isValidId(userId) && isValidId(photoId);
       }
+
+      // --- Subcollection: Owner's Private FCM Device Tokens ---
+      function isValidFcmToken(data, tokenId) {
+        return data.tokenId is string && data.tokenId == tokenId && isValidId(tokenId) &&
+               data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+               data.token is string && data.token.size() >= 10 && data.token.size() <= 4096 &&
+               data.platform == 'ANDROID' &&
+               data.updatedAt is timestamp && data.updatedAt <= request.time;
+      }
+
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(tokenId) &&
+                                 incoming().keys().hasAll(['tokenId', 'userId', 'token', 'platform', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['tokenId', 'userId', 'token', 'platform', 'updatedAt']) &&
+                                 isValidFcmToken(incoming(), tokenId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tokenId);
+      }
     }
 
     // --- User Presence Collection ---
@@ -758,7 +780,12 @@ service cloud.firestore {
                           incoming().status == 'ANSWERED' &&
                           incoming().answerSdp is string && incoming().answerSdp.size() >= 1 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'updatedAt'])) ||
-                         ((incoming().status in ['ENDED', 'DECLINED']) &&
+                         (request.auth.uid == existing().calleeId &&
+                          existing().status == 'RINGING' &&
+                          incoming().status == 'DECLINED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (incoming().status == 'ENDED' &&
+                          existing().status in ['RINGING', 'ANSWERED'] &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
                        );
 
@@ -783,6 +810,11 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
                          exists(/databases/$(database)/documents/call_sessions/$(callId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/call_sessions/$(callId)).data.participantUids &&
+                         !(get(/databases/$(database)/documents/call_sessions/$(callId)).data.status in ['ENDED', 'DECLINED']) &&
+                         !isBlockedBetween(
+                           get(/databases/$(database)/documents/call_sessions/$(callId)).data.callerId,
+                           get(/databases/$(database)/documents/call_sessions/$(callId)).data.calleeId
+                         ) &&
                          incoming().candidateId == candidateId &&
                          incoming().participantUids == get(/databases/$(database)/documents/call_sessions/$(callId)).data.participantUids &&
                          incoming().keys().hasAll(['candidateId', 'senderId', 'participantUids', 'sdpMid', 'sdpMLineIndex', 'candidate', 'createdAt']) &&
@@ -790,8 +822,10 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          isValidIceCandidate(incoming());
 
-        allow update, delete: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
-                                 request.auth.uid in existing().participantUids;
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
+                         request.auth.uid in existing().participantUids;
       }
     }
 

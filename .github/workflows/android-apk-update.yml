@@ -1,0 +1,222 @@
+name: Android APK & Update Metadata Release
+
+# Builds signed Release APK + AAB (when keystore secrets exist) or Debug fallback,
+# computes the real APK SHA-256, updates app-update.json, and publishes to GitHub Releases.
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk-update-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-distribute:
+    name: Build, Verify Checksum & Publish Update
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Restore & Verify app/google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, sys
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          target = "app/google-services.json"
+          if raw:
+              data = raw if raw.startswith("{") else base64.b64decode(raw, validate=True).decode("utf-8")
+              with open(target, "w", encoding="utf-8") as f:
+                  f.write(data.rstrip() + "\n")
+              os.chmod(target, 0o600)
+          elif not os.path.isfile(target):
+              print("ERROR: Missing app/google-services.json and GOOGLE_SERVICES_JSON secret.", file=sys.stderr)
+              sys.exit(1)
+          cfg = json.load(open(target, encoding="utf-8"))
+          assert any(
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.sogo.chatandmeet"
+              for c in cfg.get("client", [])
+          ), "Package com.sogo.chatandmeet missing in google-services.json"
+          PY
+
+      - name: Prepare Signing Keystores
+        id: keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, subprocess, sys
+          dbg = os.environ.get("DEBUG_KEYSTORE_BASE64", "").strip()
+          rel = os.environ.get("RELEASE_KEYSTORE_BASE64", "").strip()
+          spw = os.environ.get("STORE_PASSWORD", "")
+          kpw = os.environ.get("KEY_PASSWORD", "")
+
+          if dbg:
+              with open("debug.keystore", "wb") as f:
+                  f.write(base64.b64decode(dbg, validate=True))
+              os.chmod("debug.keystore", 0o600)
+          elif not os.path.isfile("debug.keystore"):
+              subprocess.run([
+                  "keytool", "-genkey", "-v", "-keystore", "debug.keystore",
+                  "-storepass", "android", "-alias", "androiddebugkey",
+                  "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048",
+                  "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US"
+              ], check=True)
+
+          has_release = False
+          if rel:
+              if not spw or not kpw:
+                  print("ERROR: RELEASE_KEYSTORE_BASE64 requires STORE_PASSWORD and KEY_PASSWORD.", file=sys.stderr)
+                  sys.exit(1)
+              with open("my-upload-key.jks", "wb") as f:
+                  f.write(base64.b64decode(rel, validate=True))
+              os.chmod("my-upload-key.jks", 0o600)
+              has_release = True
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"has_release={'true' if has_release else 'false'}\n")
+          PY
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
+          cache-provider: 'basic'
+
+      - name: Run Full Non-Emulator Android Unit Tests
+        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain
+
+      - name: Configure Optional WebRTC TURN Credentials (.env)
+        env:
+          WEBRTC_TURN_URL: ${{ secrets.WEBRTC_TURN_URL }}
+          WEBRTC_TURN_USERNAME: ${{ secrets.WEBRTC_TURN_USERNAME }}
+          WEBRTC_TURN_CREDENTIAL: ${{ secrets.WEBRTC_TURN_CREDENTIAL }}
+        run: |
+          python3 - <<'PY'
+          import os
+          url = os.environ.get("WEBRTC_TURN_URL", "").strip()
+          user = os.environ.get("WEBRTC_TURN_USERNAME", "").strip()
+          cred = os.environ.get("WEBRTC_TURN_CREDENTIAL", "").strip()
+          if url and user and cred:
+              with open(".env", "w", encoding="utf-8") as f:
+                  f.write(f"WEBRTC_TURN_URL={url}\n")
+                  f.write(f"WEBRTC_TURN_USERNAME={user}\n")
+                  f.write(f"WEBRTC_TURN_CREDENTIAL={cred}\n")
+              os.chmod(".env", 0o600)
+          PY
+
+      - name: Build Signed Release APK + AAB (when release keystore secrets exist)
+        if: steps.keystore.outputs.has_release == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle :app:assembleRelease :app:bundleRelease --no-daemon --console=plain
+          cp app/build/outputs/apk/release/app-release.apk SOGO-CHAT-AND-MEET.apk
+          cp app/build/outputs/bundle/release/app-release.aab SOGO-CHAT-AND-MEET.aab
+
+      - name: Build Debug Fallback APK (when release secrets unset)
+        if: steps.keystore.outputs.has_release != 'true'
+        run: |
+          gradle :app:assembleDebug --no-daemon --console=plain
+          cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
+
+      - name: Generate Real app-update.json Metadata
+        env:
+          HAS_RELEASE: ${{ steps.keystore.outputs.has_release }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, re
+
+          gradle_text = open("app/build.gradle.kts", encoding="utf-8").read()
+          vc = int(re.search(r"versionCode\s*=\s*(\d+)", gradle_text).group(1))
+          vn = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text).group(1)
+          min_sdk = int(re.search(r"minSdk\s*=\s*(\d+)", gradle_text).group(1))
+          target_sdk = int(re.search(r"targetSdk\s*=\s*(\d+)", gradle_text).group(1))
+
+          apk_bytes = open("SOGO-CHAT-AND-MEET.apk", "rb").read()
+          sha256 = hashlib.sha256(apk_bytes).hexdigest()
+          has_release = os.environ.get("HAS_RELEASE") == "true"
+          tag = os.environ.get("GITHUB_REF_NAME", "latest")
+
+          meta = {
+              "applicationId": "com.sogo.chatandmeet",
+              "versionCode": vc,
+              "versionName": vn,
+              "minSdk": min_sdk,
+              "targetSdk": target_sdk,
+              "buildMode": "release" if has_release else "debug-fallback",
+              "apkFileName": "SOGO-CHAT-AND-MEET.apk",
+              "apkSizeBytes": len(apk_bytes),
+              "sha256": sha256,
+              "apkUrl": "https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk",
+              "releaseTag": tag,
+              "commitSha": os.environ.get("GITHUB_SHA", ""),
+              "releasePublished": True,
+              "updatedAtUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "releaseNotes": f"Automated SOGO CHAT AND MEET build ({vn}, code {vc})."
+          }
+          with open("app-update.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+              f.write("\n")
+          print(f"Generated app-update.json with sha256={sha256}")
+          PY
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: sogo-apk-update-bundle
+          path: |
+            SOGO-CHAT-AND-MEET.*
+            app-update.json
+          retention-days: 30
+
+      - name: Publish APK & Update Metadata to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "${{ github.sha }}"
+          git push -f origin refs/tags/latest
+
+          ASSETS=(SOGO-CHAT-AND-MEET.apk app-update.json)
+          if [ -f SOGO-CHAT-AND-MEET.aab ]; then
+            ASSETS+=(SOGO-CHAT-AND-MEET.aab)
+          fi
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "${ASSETS[@]}" --clobber
+          else
+            gh release create latest "${ASSETS[@]}" \
+              --title "SOGO CHAT AND MEET — Latest Android APK" \
+              --notes "Automated verified build with SHA-256 checksum in app-update.json." \
+              --latest
+          fi
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+            if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+              gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
+            else
+              gh release create "$TAG_NAME" "${ASSETS[@]}" \
+                --title "SOGO CHAT AND MEET $TAG_NAME" \
+                --notes "Versioned SOGO CHAT AND MEET release $TAG_NAME." \
+                --latest=false
+            fi
+          fi

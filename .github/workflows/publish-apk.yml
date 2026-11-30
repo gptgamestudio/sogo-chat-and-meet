@@ -183,7 +183,29 @@ jobs:
           PY
 
       - name: Run Android Unit Tests
-        run: gradle :app:testDebugUnitTest --tests '*ModelsSerializationTest*' --tests '*MemberProfileSetupScreenTest*' --tests '*AuthComponentsTest*' --tests '*AuthValidatingCardTest*' --tests '*FirebaseAuthListenerTest*' --tests '*ExampleUnitTest*' --tests 'com.example.ads.AdMobManagerTest' --tests 'com.example.RegressionRepairsTest' --console=plain
+        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain
+
+      - name: Configure Optional WebRTC TURN Credentials (.env)
+        env:
+          WEBRTC_TURN_URL: ${{ secrets.WEBRTC_TURN_URL }}
+          WEBRTC_TURN_USERNAME: ${{ secrets.WEBRTC_TURN_USERNAME }}
+          WEBRTC_TURN_CREDENTIAL: ${{ secrets.WEBRTC_TURN_CREDENTIAL }}
+        run: |
+          python3 - <<'PY'
+          import os
+          url = os.environ.get("WEBRTC_TURN_URL", "").strip()
+          user = os.environ.get("WEBRTC_TURN_USERNAME", "").strip()
+          cred = os.environ.get("WEBRTC_TURN_CREDENTIAL", "").strip()
+          if url and user and cred:
+              with open(".env", "w", encoding="utf-8") as f:
+                  f.write(f"WEBRTC_TURN_URL={url}\n")
+                  f.write(f"WEBRTC_TURN_USERNAME={user}\n")
+                  f.write(f"WEBRTC_TURN_CREDENTIAL={cred}\n")
+              os.chmod(".env", 0o600)
+              print("Configured WebRTC TURN relay credentials for build.")
+          else:
+              print("Notice: WebRTC TURN secrets unset; using Google STUN-only fallback.")
+          PY
 
       - name: Inject Optional AdMob Banner Unit ID (Release Build Only)
         if: steps.keystore.outputs.has_release == 'true'
@@ -224,14 +246,14 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          gradle :app:assembleRelease :app:bundleRelease --console=plain
+          gradle :app:assembleRelease :app:bundleRelease --no-daemon --console=plain
           cp app/build/outputs/apk/release/app-release.apk SOGO-CHAT-AND-MEET.apk
           cp app/build/outputs/bundle/release/app-release.aab SOGO-CHAT-AND-MEET.aab
 
       - name: Build Debug APK (fallback when release secrets are not configured)
         if: steps.keystore.outputs.has_release != 'true'
         run: |
-          gradle :app:assembleDebug --console=plain
+          gradle :app:assembleDebug --no-daemon --console=plain
           cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
 
       - name: Upload Build Artifacts

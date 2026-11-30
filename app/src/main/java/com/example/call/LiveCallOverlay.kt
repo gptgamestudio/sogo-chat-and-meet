@@ -239,6 +239,34 @@ fun LiveCallOverlay(
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
+
+                    if (callState.phase == CallPhase.ENDED && !callState.errorMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = callState.errorMessage,
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("call_ended_error_text")
+                        )
+                    } else if (callState.iceStatusLabel.isNotBlank() && callState.phase != CallPhase.ENDED) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val isNetworkWarning = callState.iceStatusLabel.contains("Offline", ignoreCase = true) ||
+                            callState.iceStatusLabel.contains("Reconnect", ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isNetworkWarning) AlertRed.copy(alpha = 0.22f) else MatteBlackSurfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.testTag("call_ice_status_badge")
+                        ) {
+                            Text(
+                                text = callState.iceStatusLabel,
+                                color = if (isNetworkWarning) AlertRed else TextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Center Avatar Stage when remote video is not yet rendering or audio call or ended

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -133,6 +134,7 @@ interface SogoDataSource {
 
     // --- Free Audio & Video Call Signaling ---
     fun observeCallSessions(): Flow<List<CallSession>>
+    suspend fun fetchCallSessionById(callId: String): CallSession? = null
     suspend fun createCallSession(
         callee: UserProfile,
         callerName: String,
@@ -150,6 +152,10 @@ interface SogoDataSource {
         candidate: String
     )
     fun observeIceCandidates(callId: String): Flow<List<IceCandidateRecord>>
+
+    // --- FCM Device Token Sync (Owner-only private subcollection) ---
+    suspend fun saveFcmToken(token: String) {}
+    suspend fun removeFcmToken(token: String) {}
 
     // --- Everyday Activities Community Feed, Photo Upload, Comments, Shares & Emoji Reactions ---
     fun observeActivityPosts(): Flow<List<ActivityPost>> = emptyFlow()
@@ -1588,6 +1594,22 @@ class SogoRepository(
             .collect { emit(it) }
     }
 
+    override suspend fun fetchCallSessionById(callId: String): CallSession? {
+        val uid = requireUserId()
+        val cleanId = callId.trim()
+        if (cleanId.isBlank()) return null
+        val docRef = db.collection("call_sessions").document(cleanId)
+        return try {
+            val snap = docRef.get().await()
+            val session = snap.toObject(CallSession::class.java) ?: return null
+            if (uid !in session.participantUids) null else session
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     override suspend fun createCallSession(
         callee: UserProfile,
         callerName: String,
@@ -1596,6 +1618,45 @@ class SogoRepository(
         offerSdp: String
     ): String {
         val uid = requireUserId()
+        val nowMs = System.currentTimeMillis()
+        val existingSessions = runCatching {
+            db.collection("call_sessions")
+                .whereArrayContains("participantUids", uid)
+                .limit(CALL_SESSIONS_LIMIT)
+                .get()
+                .await()
+                .toObjects(CallSession::class.java)
+        }.getOrDefault(emptyList())
+
+        val activeAnswered = existingSessions.firstOrNull { it.status == "ANSWERED" }
+        if (activeAnswered != null) {
+            throw IllegalStateException("You already have an active call in progress.")
+        }
+
+        val activeRecentRinging = existingSessions.firstOrNull { session ->
+            val createdMs = session.createdAt?.toDate()?.time
+            session.status == "RINGING" &&
+                createdMs != null &&
+                (nowMs - createdMs) <= 45_000L
+        }
+        if (activeRecentRinging != null) {
+            throw IllegalStateException("Another call is currently ringing. End it before starting a new call.")
+        }
+
+        // End any stale unclosed ringing sessions involving this caller before placing a new call
+        existingSessions
+            .filter { it.status == "RINGING" && it.callerId == uid }
+            .forEach { stale ->
+                runCatching {
+                    db.collection("call_sessions").document(stale.callId).update(
+                        mapOf(
+                            "status" to "ENDED",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
         val callId = "call_${UUID.randomUUID().toString().replace("-", "")}"
         val participants = listOf(uid, callee.userId).sorted()
         val docRef = db.collection("call_sessions").document(callId)
@@ -1710,6 +1771,55 @@ class SogoRepository(
                 throw error
             }
             .collect { emit(it) }
+    }
+
+    override suspend fun saveFcmToken(token: String) {
+        val cleanToken = token.trim()
+        if (cleanToken.isBlank() || cleanToken.length > 4096) return
+        val uid = auth.currentUser?.takeIf { isGoogleAuthenticatedUser(it) }?.uid ?: return
+        val tokenId = computeFcmTokenId(cleanToken)
+        val docRef = db.collection("users").document(uid)
+            .collection("fcm_tokens").document(tokenId)
+        val payload = mapOf(
+            "tokenId" to tokenId,
+            "userId" to uid,
+            "token" to cleanToken,
+            "platform" to "ANDROID",
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            docRef.set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            // Do not crash sign-in/app if updated fcm_tokens Firestore rules have not been deployed yet
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override suspend fun removeFcmToken(token: String) {
+        val cleanToken = token.trim()
+        if (cleanToken.isBlank()) return
+        val uid = auth.currentUser?.uid ?: return
+        val tokenId = computeFcmTokenId(cleanToken)
+        try {
+            db.collection("users").document(uid)
+                .collection("fcm_tokens").document(tokenId)
+                .delete()
+                .await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun computeFcmTokenId(token: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+        return "tok_$hex"
     }
 
     // --- Everyday Activities Community Feed, Likes, Comments, Photo Upload & Emoji Reactions ---
@@ -2333,6 +2443,15 @@ class SogoRepository(
                 throw e
             } catch (_: Exception) { null }
             ownProfileLikes?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            val ownFcmTokens = try {
+                db.collection("users").document(uid).collection("fcm_tokens").get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownFcmTokens?.documents?.forEach { doc ->
                 try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
 

@@ -1,7 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -53,11 +55,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ads.MovableBottomAdBanner
 import com.example.ads.findActivity
+import com.example.call.CallNotificationTapEvent
 import com.example.call.CallPhase
 import com.example.call.CallViewModel
+import com.example.call.IncomingCallNotificationHelper
 import com.example.call.LiveCallOverlay
 import com.example.data.model.FriendStatus
 import com.example.data.model.UserProfile
+import com.example.data.repository.SogoRepository
 import com.example.ui.admin.OwnerAdminScreen
 import com.example.ui.auth.AppSessionDestination
 import com.example.ui.auth.AuthScreen
@@ -78,26 +83,55 @@ import com.example.ui.theme.SecondaryMuted
 import com.example.ui.theme.SogoChatTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
+    private val pendingCallNotificationEvent = MutableStateFlow<CallNotificationTapEvent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        IncomingCallNotificationHelper.ensureNotificationChannel(this)
+        handleIncomingCallIntent(intent)
         setContent {
+            val pendingCallEvent by pendingCallNotificationEvent.collectAsState()
             SogoChatTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MatteBlackBackground
                 ) {
-                    AppContent()
+                    AppContent(
+                        pendingCallEvent = pendingCallEvent,
+                        onConsumeCallEvent = { pendingCallNotificationEvent.value = null }
+                    )
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingCallIntent(intent)
+    }
+
+    private fun handleIncomingCallIntent(intent: Intent?) {
+        val parsed = IncomingCallNotificationHelper.parseNotificationTapIntent(intent) ?: return
+        IncomingCallNotificationHelper.clearCallExtras(intent)
+        pendingCallNotificationEvent.value = parsed
+    }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    pendingCallEvent: CallNotificationTapEvent? = null,
+    onConsumeCallEvent: () -> Unit = {}
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
@@ -142,7 +176,9 @@ fun AppContent() {
         },
         onPostLoginSignOut = {
             authListener.markSignedOut("user_sign_out")
-        }
+        },
+        pendingCallEvent = pendingCallEvent,
+        onConsumeCallEvent = onConsumeCallEvent
     )
 }
 
@@ -155,6 +191,8 @@ fun SessionGateContent(
     authScreenContent: @Composable (onAuthSuccess: () -> Unit) -> Unit = { successCallback ->
         AuthScreen(onAuthSuccess = successCallback)
     },
+    pendingCallEvent: CallNotificationTapEvent? = null,
+    onConsumeCallEvent: () -> Unit = {},
     memberFlowContent: @Composable (
         currentUserId: String,
         sessionNonce: Int,
@@ -167,7 +205,9 @@ fun SessionGateContent(
             sessionNonce = nonce,
             googleDisplayName = name,
             googlePhotoUrl = photo,
-            onSignOut = signOutCallback
+            onSignOut = signOutCallback,
+            pendingCallEvent = pendingCallEvent,
+            onConsumeCallEvent = onConsumeCallEvent
         )
     }
 ) {
@@ -215,7 +255,9 @@ fun PostLoginFlow(
     sessionNonce: Int,
     googleDisplayName: String = "",
     googlePhotoUrl: String? = null,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    pendingCallEvent: CallNotificationTapEvent? = null,
+    onConsumeCallEvent: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -370,6 +412,8 @@ fun PostLoginFlow(
                 currentUserId = currentUserId,
                 sessionNonce = sessionNonce,
                 dashboardViewModel = dashboardViewModel,
+                pendingCallEvent = pendingCallEvent,
+                onConsumeCallEvent = onConsumeCallEvent,
                 onSignOut = {
                     dashboardViewModel.setPresence(false, force = true)
                     signOut(credentialManager, coroutineScope, onSignOut)
@@ -384,6 +428,8 @@ fun TwoDestinationNavigator(
     currentUserId: String,
     sessionNonce: Int,
     dashboardViewModel: MainDashboardViewModel,
+    pendingCallEvent: CallNotificationTapEvent? = null,
+    onConsumeCallEvent: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -437,7 +483,26 @@ fun TwoDestinationNavigator(
 
     var pendingOutgoingCall by remember { mutableStateOf<Pair<UserProfile, String>?>(null) }
     var pendingIncomingAccept by remember { mutableStateOf(false) }
+    var pendingAutoAcceptCallId by remember { mutableStateOf<String?>(null) }
     var previousCallPhase by remember { mutableStateOf(CallPhase.IDLE) }
+
+    val postNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(currentUserId, sessionNonce) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        runCatching {
+            val token = FirebaseMessaging.getInstance().token.await()
+            val repo = SogoRepository(SogoRepository.getFirestoreInstance(context), Firebase.auth)
+            repo.saveFcmToken(token)
+        }
+    }
 
     LaunchedEffect(callUiState.phase) {
         val prev = previousCallPhase
@@ -483,8 +548,8 @@ fun TwoDestinationNavigator(
                 } else {
                     "Microphone permission is needed to answer a voice call."
                 }
-                callViewModel.reportPermissionDenied(msg)
-                callViewModel.declineIncomingCall()
+                callViewModel.declineIncomingCall(errorNotice = msg)
+                dashboardViewModel.reportError(msg)
             }
         } else if (outgoing != null) {
             val (callee, callType) = outgoing
@@ -548,6 +613,31 @@ fun TwoDestinationNavigator(
         }
     }
 
+    LaunchedEffect(pendingCallEvent, currentUserId) {
+        val event = pendingCallEvent ?: return@LaunchedEffect
+        if (event.recipientId == currentUserId) {
+            if (event.action == IncomingCallNotificationHelper.ACTION_ACCEPT) {
+                pendingAutoAcceptCallId = event.callId
+            }
+            callViewModel.focusIncomingCallFromNotification(
+                callId = event.callId,
+                callerId = event.callerId,
+                autoAction = event.action
+            )
+        }
+        onConsumeCallEvent()
+    }
+
+    LaunchedEffect(callUiState.phase, callUiState.callSession?.callId, pendingAutoAcceptCallId) {
+        val targetCallId = pendingAutoAcceptCallId ?: return@LaunchedEffect
+        if (callUiState.phase == CallPhase.RINGING_INCOMING &&
+            callUiState.callSession?.callId == targetCallId
+        ) {
+            pendingAutoAcceptCallId = null
+            acceptIncomingCallWithPermission()
+        }
+    }
+
     // Navigation state between the exactly TWO main navigation destinations:
     // null -> SCREEN 1: Main Dashboard
     // non-null -> SCREEN 2: Personal Profile and Private Chat
@@ -573,7 +663,19 @@ fun TwoDestinationNavigator(
                 coroutineScope = coroutineScope,
                 onSignOut = {
                     showOwnerAdminDashboard = false
-                    onSignOut()
+                    coroutineScope.launch {
+                        withTimeoutOrNull(1_200L) {
+                            runCatching {
+                                val token = FirebaseMessaging.getInstance().token.await()
+                                val repo = SogoRepository(
+                                    SogoRepository.getFirestoreInstance(context),
+                                    Firebase.auth
+                                )
+                                repo.removeFcmToken(token)
+                            }
+                        }
+                        onSignOut()
+                    }
                 },
                 adStatusMessage = adStatusMessage,
                 rewardCredits = rewardCredits,

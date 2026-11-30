@@ -1,0 +1,17 @@
+{
+  "applicationId": "com.sogo.chatandmeet",
+  "versionCode": 1,
+  "versionName": "1.0",
+  "minSdk": 24,
+  "targetSdk": 36,
+  "buildMode": "unreleased-template",
+  "apkFileName": "SOGO-CHAT-AND-MEET.apk",
+  "apkSizeBytes": 0,
+  "sha256": "",
+  "apkUrl": "https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk",
+  "releaseTag": "unreleased",
+  "commitSha": "",
+  "releasePublished": false,
+  "updatedAtUtc": "",
+  "releaseNotes": "Template metadata for SOGO CHAT AND MEET. Populated automatically with the real release APK size, timestamp, and SHA-256 checksum by .github/workflows/android-apk-update.yml during CI release builds."
+}
