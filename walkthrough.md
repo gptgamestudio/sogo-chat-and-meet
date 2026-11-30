@@ -19,7 +19,7 @@
 | Owner Admin Isolation | `firestore.rules`, `admin-tools/owner-admin-sync.mjs`, `OwnerAdminScreen.kt` | Owner read access requires Google sign-in, exact verified owner email (`gptgamestudioph@gmail.com`), and server-assigned `owner: true` + `admin: true` custom claims; client SDK writes to `admin_*` collections are denied. |
 | Private Messaging, Blocks & Call Sessions | `firestore.rules`, `SogoRepository.kt`, `WebRtcCallController.kt` | Blocked pairs cannot read or modify conversations, friend requests, or call sessions; ICE candidates cannot be added after calls transition to `DECLINED` or `ENDED`. |
 | Credential & Secret Boundaries | `.env.example`, `.gitignore`, `IceServerConfig.kt` | No live API keys, OAuth secrets, release keystores, or TURN credentials are committed to source code; placeholder values fall back safely to Google STUN servers, and `IceServerConfig` redacts credentials from summaries. |
-| Play Policy & Ad Safety | `AdMobManager.kt`, `ProfilePhotoHelper.kt`, `AndroidManifest.xml` | Media selection uses zero-permission Android Photo Picker (`PickVisualMedia`); Debug builds force Google sample test Ad IDs while Release uses production IDs without blocking auth or safety flows. |
+| Play Policy & Ad Safety | `AdMobManager.kt`, `ProfilePhotoHelper.kt`, `AndroidManifest.xml` | Media selection uses zero-permission Android Photo Picker (`PickVisualMedia`); all builds resolve configured live AdMob unit IDs (`ca-app-pub-9786472984542330/...`) with warmup/cooldown guards and never block auth or safety flows. |
 
 ---
 

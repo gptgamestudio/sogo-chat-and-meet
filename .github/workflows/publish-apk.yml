@@ -207,8 +207,7 @@ jobs:
               print("Notice: WebRTC TURN secrets unset; using Google STUN-only fallback.")
           PY
 
-      - name: Inject Optional AdMob Banner Unit ID (Release Build Only)
-        if: steps.keystore.outputs.has_release == 'true'
+      - name: Inject Optional AdMob Banner Unit ID
         env:
           ADMOB_BANNER_UNIT_ID: ${{ secrets.ADMOB_BANNER_UNIT_ID }}
         run: |
@@ -256,17 +255,67 @@ jobs:
           gradle :app:assembleDebug --no-daemon --console=plain
           cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
 
+      - name: Generate Real app-update.json Metadata
+        id: meta
+        env:
+          HAS_RELEASE: ${{ steps.keystore.outputs.has_release }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, re
+
+          gradle_text = open("app/build.gradle.kts", encoding="utf-8").read()
+          vc = int(re.search(r"versionCode\s*=\s*(\d+)", gradle_text).group(1))
+          vn = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text).group(1)
+          min_sdk = int(re.search(r"minSdk\s*=\s*(\d+)", gradle_text).group(1))
+          target_sdk = int(re.search(r"targetSdk\s*=\s*(\d+)", gradle_text).group(1))
+
+          apk_bytes = open("SOGO-CHAT-AND-MEET.apk", "rb").read()
+          sha256 = hashlib.sha256(apk_bytes).hexdigest()
+          has_release = os.environ.get("HAS_RELEASE") == "true"
+
+          meta = {
+              "applicationId": "com.sogo.chatandmeet",
+              "versionCode": vc,
+              "versionName": vn,
+              "minSdk": min_sdk,
+              "targetSdk": target_sdk,
+              "buildMode": "release" if has_release else "debug-fallback",
+              "apkFileName": "SOGO-CHAT-AND-MEET.apk",
+              "apkSizeBytes": len(apk_bytes),
+              "sha256": sha256,
+              "apkUrl": "https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk",
+              "releaseTag": os.environ.get("GITHUB_REF_NAME", "latest"),
+              "commitSha": os.environ.get("GITHUB_SHA", ""),
+              "releasePublished": True,
+              "updatedAtUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "releaseNotes": f"GitHub-hosted SOGO CHAT AND MEET APK ({vn}, code {vc})."
+          }
+          with open("app-update.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+              f.write("\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"sha256={sha256}\n")
+              out.write(f"size_mb={len(apk_bytes) / (1024 * 1024):.1f}\n")
+          print(f"Generated app-update.json (sha256={sha256})")
+          PY
+
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v6
         with:
           name: SOGO-CHAT-AND-MEET-apk
-          path: SOGO-CHAT-AND-MEET.*
+          path: |
+            SOGO-CHAT-AND-MEET.*
+            app-update.json
           retention-days: 30
 
       - name: Publish or Update Latest GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_RELEASE: ${{ steps.keystore.outputs.has_release }}
+          APK_SHA256: ${{ steps.meta.outputs.sha256 }}
+          APK_SIZE_MB: ${{ steps.meta.outputs.size_mb }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -274,15 +323,17 @@ jobs:
           git push -f origin refs/tags/latest
 
           if [ "$HAS_RELEASE" = "true" ]; then
-            BUILD_MODE="Signed Release APK + AAB (Live AdMob Production Ads Enabled)"
+            BUILD_MODE="Signed Release APK (GitHub Hosting + Live AdMob)"
           else
-            BUILD_MODE="Debug Fallback APK (Google Test Ads Only — add RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets for Live AdMob Release)"
+            BUILD_MODE="Debug Keystore APK (Live AdMob Ads Enabled — add RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets for Production Release Keystore)"
           fi
 
           RELEASE_NOTES="Automated Android build from commit \`${{ github.sha }}\` (package \`com.sogo.chatandmeet\`, Android 7.0+ / API 24+).
 
-**Build Mode:** ${BUILD_MODE}"
-          ASSETS=(SOGO-CHAT-AND-MEET.apk)
+**Build Mode:** ${BUILD_MODE}
+**APK Size:** ${APK_SIZE_MB} MB
+**SHA-256:** \`${APK_SHA256}\`"
+          ASSETS=(SOGO-CHAT-AND-MEET.apk app-update.json)
           if [ -f SOGO-CHAT-AND-MEET.aab ]; then
             ASSETS+=(SOGO-CHAT-AND-MEET.aab)
           fi

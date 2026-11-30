@@ -42,20 +42,19 @@ class AdMobManagerTest {
     }
 
     @Test
-    fun resolveUnitIds_usesGoogleSampleTestIdsInDebugAndRealIdsInRelease() {
+    fun resolveUnitIds_alwaysUsesLiveProductionIds() {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
-        val debugUnits = AdMobConfig.resolveUnitIds(context, isDebug = true)
-        assertEquals(AdMobConfig.TEST_INTERSTITIAL_UNIT_ID, debugUnits.interstitialPrimaryId)
-        assertEquals(AdMobConfig.TEST_INTERSTITIAL_UNIT_ID, debugUnits.interstitialSecondaryId)
-        assertEquals(AdMobConfig.TEST_REWARDED_UNIT_ID, debugUnits.rewardedId)
-        assertEquals(AdMobConfig.TEST_BANNER_UNIT_ID, debugUnits.bannerId)
-
-        val releaseUnits = AdMobConfig.resolveUnitIds(context, isDebug = false)
-        assertEquals("ca-app-pub-9786472984542330/7764767269", releaseUnits.interstitialPrimaryId)
-        assertEquals("ca-app-pub-9786472984542330/2624296233", releaseUnits.interstitialSecondaryId)
-        assertEquals("ca-app-pub-9786472984542330/7930474134", releaseUnits.rewardedId)
-        assertEquals("ca-app-pub-9786472984542330/7035475658", releaseUnits.bannerId)
+        listOf(true, false).forEach { debugFlag ->
+            val units = AdMobConfig.resolveUnitIds(context, isDebug = debugFlag)
+            assertEquals("ca-app-pub-9786472984542330/7764767269", units.interstitialPrimaryId)
+            assertEquals("ca-app-pub-9786472984542330/2624296233", units.interstitialSecondaryId)
+            assertEquals("ca-app-pub-9786472984542330/7930474134", units.rewardedId)
+            assertEquals("ca-app-pub-9786472984542330/7035475658", units.bannerId)
+            assertFalse(units.interstitialPrimaryId.contains("3940256099942544"))
+            assertFalse(units.rewardedId.contains("3940256099942544"))
+            assertFalse(units.bannerId.contains("3940256099942544"))
+        }
     }
 
     @Test

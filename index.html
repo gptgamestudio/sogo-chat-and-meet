@@ -402,6 +402,7 @@
           <a id="apk-releases-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">View GitHub Releases</a>
           <a id="apk-artifact-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/actions/workflows/publish-apk.yml" target="_blank" rel="noopener noreferrer" class="btn-secondary">Latest CI Artifact</a>
         </div>
+        <p id="apk-release-meta" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 14px;">Official GitHub Release Hosting • Package: <code>com.sogo.chatandmeet</code></p>
         <ol>
           <li>I-tap ang <strong>Download Latest APK</strong> button sa itaas para ma-download agad ang pinakabagong <strong>SOGO-CHAT-AND-MEET.apk</strong> mula sa GitHub <strong>Releases / latest</strong>.</li>
           <li>Kung mas gusto mong kunin sa GitHub Actions, i-tap ang <strong>Latest CI Artifact</strong> (kailangan naka-sign in sa GitHub), i-download ang <strong>SOGO-CHAT-AND-MEET-apk</strong>, at i-unzip ito.</li>
@@ -476,6 +477,20 @@
           if (artifactBtn) artifactBtn.href = latestRun.html_url + "#artifacts";
         })
         .catch(function () { /* Keep fallback workflow URL */ });
+
+      var metaEl = document.getElementById("apk-release-meta");
+      var updateMetaUrl = repoBase + "/releases/latest/download/app-update.json";
+      fetch(updateMetaUrl)
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (meta) {
+          if (!meta || !meta.versionName || !metaEl) return;
+          var mb = meta.apkSizeBytes ? (meta.apkSizeBytes / (1024 * 1024)).toFixed(1) + " MB" : "";
+          var parts = ["Version " + meta.versionName];
+          if (mb) parts.push(mb);
+          if (meta.sha256) parts.push("SHA-256: " + meta.sha256.slice(0, 16) + "…");
+          metaEl.textContent = "Hosted via GitHub Releases • " + parts.join(" • ");
+        })
+        .catch(function () { /* Keep fallback summary */ });
     })();
   </script>
 </body>

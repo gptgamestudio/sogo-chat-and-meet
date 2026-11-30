@@ -1,10 +1,8 @@
 name: Android APK & Update Metadata Release
 
 # Builds signed Release APK + AAB (when keystore secrets exist) or Debug fallback,
-# computes the real APK SHA-256, updates app-update.json, and publishes to GitHub Releases.
+# Manual backup/metadata release workflow (publish-apk.yml handles automatic push/tag releases).
 on:
-  push:
-    tags: [ 'v*' ]
   workflow_dispatch:
 
 concurrency:

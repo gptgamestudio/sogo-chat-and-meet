@@ -41,14 +41,21 @@ ci_cd:
     - ".github/workflows/android-apk-update.yml"
 
 distribution:
+  primary_channel: "github-releases"
   direct_apk:
     enabled: true
     provider: "github-releases"
     artifact_name: "SOGO-CHAT-AND-MEET.apk"
     metadata_file: "app-update.json"
     release_tag: "latest"
+    download_url: "https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk"
+  github_pages:
+    enabled: true
+    landing_page: "index.html"
+    url: "https://gptgamestudio.github.io/sogo-chat-and-meet/"
   google_play:
-    enabled_when_configured: true
+    enabled_when_configured: false
+    status: "deferred-until-playstore-account"
     artifact_name: "SOGO-CHAT-AND-MEET.aab"
     requires_secret: "PLAY_STORE_SERVICE_ACCOUNT_JSON"
     default_track: "internal"
