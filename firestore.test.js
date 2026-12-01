@@ -494,7 +494,7 @@ test("Messages: reading, listing, updating, and sending must fail when either pa
 });
 
 // 5. Blocks, Reports & Notifications
-test("Block: user can block another member and list own blocks, cannot self-block", async () => {
+test("Block: user can block another member and list own blocks, cannot self-block or spoof blockId", async () => {
   const aliceDb = googleContext(ALICE_UID).firestore();
   const now = new Date();
   await assertFails(aliceDb.collection("user_blocks").doc(`block_${ALICE_UID}_${ALICE_UID}`).set({
@@ -504,8 +504,17 @@ test("Block: user can block another member and list own blocks, cannot self-bloc
     createdAt: now,
   }));
 
-  await assertSucceeds(aliceDb.collection("user_blocks").doc("block1").set({
+  // Non-canonical blockId must fail
+  await assertFails(aliceDb.collection("user_blocks").doc("block1").set({
     blockId: "block1",
+    blockerId: ALICE_UID,
+    blockedId: BOB_UID,
+    createdAt: now,
+  }));
+
+  const canonicalBlockId = `block_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(aliceDb.collection("user_blocks").doc(canonicalBlockId).set({
+    blockId: canonicalBlockId,
     blockerId: ALICE_UID,
     blockedId: BOB_UID,
     createdAt: now,
@@ -516,7 +525,7 @@ test("Block: user can block another member and list own blocks, cannot self-bloc
 
   // Charlie (unrelated third party) cannot read the block record
   const charlieDb = googleContext(CHARLIE_UID).firestore();
-  await assertFails(charlieDb.collection("user_blocks").doc("block1").get());
+  await assertFails(charlieDb.collection("user_blocks").doc(canonicalBlockId).get());
 });
 
 test("Reports: user can submit a report, but cannot read other users' reports", async () => {
@@ -840,6 +849,21 @@ test("CallSessions & Candidates: participants can signal free video calls, block
   const charlieDb = googleContext(CHARLIE_UID).firestore();
   const now = new Date();
   const callId = "call_alice_bob_1";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      age: 27,
+      gender: "Male",
+      country: "Philippines",
+      accountStatus: "ACTIVE",
+      directCallsEnabled: true,
+      callPermission: "EVERYONE",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
 
   // Alice starts a free live video call with Bob
   await assertSucceeds(aliceDb.collection("call_sessions").doc(callId).set({
@@ -1930,3 +1954,560 @@ test("Google Provider Enforcement: non-Google and missing provider claims denied
     }));
   }
 });
+
+test("Global Dating Swipes, Passes, Server-Enforced Mutual Matches & Unmatch", async () => {
+  const aliceDb = googleContext(ALICE_UID).firestore();
+  const bobDb = googleContext(BOB_UID).firestore();
+  const charlieDb = googleContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 1000);
+  const pair = [ALICE_UID, BOB_UID].sort();
+  const matchId = `match_${pair[0]}_${pair[1]}`;
+
+  // Cannot forge a match without mutual likes
+  await assertFails(aliceDb.collection("dating_matches").doc(matchId).set({
+    matchId,
+    participantUids: pair,
+    status: "MATCHED",
+    initiatorId: ALICE_UID,
+    isSuperMatch: false,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Alice likes Bob
+  await assertSucceeds(aliceDb.collection("dating_likes").doc(`dlike_${ALICE_UID}_${BOB_UID}`).set({
+    likeId: `dlike_${ALICE_UID}_${BOB_UID}`,
+    likerId: ALICE_UID,
+    likedId: BOB_UID,
+    isSuperLike: true,
+    likerName: "Alice",
+    createdAt: past,
+  }));
+
+  // Charlie cannot read Alice -> Bob like or create a like impersonating Alice
+  await assertFails(charlieDb.collection("dating_likes").doc(`dlike_${ALICE_UID}_${BOB_UID}`).get());
+  await assertFails(charlieDb.collection("dating_likes").doc(`dlike_${ALICE_UID}_${CHARLIE_UID}`).set({
+    likeId: `dlike_${ALICE_UID}_${CHARLIE_UID}`,
+    likerId: ALICE_UID,
+    likedId: CHARLIE_UID,
+    isSuperLike: false,
+    createdAt: past,
+  }));
+
+  // Bob likes Alice back -> Mutual match creation now succeeds
+  await assertSucceeds(bobDb.collection("dating_likes").doc(`dlike_${BOB_UID}_${ALICE_UID}`).set({
+    likeId: `dlike_${BOB_UID}_${ALICE_UID}`,
+    likerId: BOB_UID,
+    likedId: ALICE_UID,
+    isSuperLike: false,
+    likerName: "Bob",
+    createdAt: past,
+  }));
+  await assertSucceeds(bobDb.collection("dating_matches").doc(matchId).set({
+    matchId,
+    participantUids: pair,
+    status: "MATCHED",
+    initiatorId: BOB_UID,
+    isSuperMatch: true,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Third party cannot read or unmatch
+  await assertFails(charlieDb.collection("dating_matches").doc(matchId).get());
+  await assertFails(charlieDb.collection("dating_matches").doc(matchId).update({
+    status: "UNMATCHED",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Alice can unmatch cleanly
+  await assertSucceeds(aliceDb.collection("dating_matches").doc(matchId).update({
+    status: "UNMATCHED",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Alice can record & clear her own dating pass
+  const passId = `dpass_${ALICE_UID}_${CHARLIE_UID}`;
+  await assertSucceeds(aliceDb.collection("dating_passes").doc(passId).set({
+    passId,
+    userId: ALICE_UID,
+    passedId: CHARLIE_UID,
+    createdAt: past,
+  }));
+  await assertFails(bobDb.collection("dating_passes").doc(passId).get());
+  await assertSucceeds(aliceDb.collection("dating_passes").doc(passId).delete());
+});
+
+test("Call Permissions (NONE / FRIENDS_AND_MATCHES), Chat Unsend, Archive & Notification Preferences", async () => {
+  const aliceDb = googleContext(ALICE_UID).firestore();
+  const bobDb = googleContext(BOB_UID).firestore();
+  const charlieDb = googleContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 1000);
+
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set({
+    userId: BOB_UID,
+    displayName: "Bob",
+    age: 28,
+    gender: "Male",
+    country: "Philippines",
+    callPermission: "FRIENDS_AND_MATCHES",
+    directCallsEnabled: true,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Alice (not friend or matched) cannot initiate a call to Bob when callPermission == FRIENDS_AND_MATCHES
+  await assertFails(aliceDb.collection("call_sessions").doc("call_perm_denied").set({
+    callId: "call_perm_denied",
+    callerId: ALICE_UID,
+    callerName: "Alice",
+    calleeId: BOB_UID,
+    calleeName: "Bob",
+    participantUids: [ALICE_UID, BOB_UID].sort(),
+    callType: "VIDEO",
+    status: "RINGING",
+    offerSdp: "v=0",
+    durationSeconds: 0,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Friend accepted allows call, and ends cleanly with durationSeconds + endedReason
+  const pair = [ALICE_UID, BOB_UID].sort();
+  const frId = `fr_${pair[0]}_${pair[1]}`;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("friend_requests").doc(frId).set({
+      requestId: frId,
+      requesterId: ALICE_UID,
+      recipientId: BOB_UID,
+      participantUids: pair,
+      status: "ACCEPTED",
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  await assertSucceeds(aliceDb.collection("call_sessions").doc("call_perm_ok").set({
+    callId: "call_perm_ok",
+    callerId: ALICE_UID,
+    callerName: "Alice",
+    calleeId: BOB_UID,
+    calleeName: "Bob",
+    participantUids: pair,
+    callType: "VIDEO",
+    status: "RINGING",
+    offerSdp: "v=0",
+    durationSeconds: 0,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("call_sessions").doc("call_perm_ok").update({
+    status: "ENDED",
+    durationSeconds: 42,
+    endedReason: "COMPLETED",
+    updatedAt: new Date(Date.now() - 300),
+  }));
+
+  // Conversation unsend & self-only hide
+  const convId = `conv_${pair[0]}_${pair[1]}`;
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).set({
+    conversationId: convId,
+    participantUids: pair,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_u1").set({
+    messageId: "msg_u1",
+    conversationId: convId,
+    senderId: ALICE_UID,
+    receiverId: BOB_UID,
+    participantUids: pair,
+    content: "Hello!",
+    type: "TEXT",
+    isRead: false,
+    createdAt: past,
+  }));
+
+  // Recipient Bob CANNOT unsend Alice's message; sender Alice CAN unsend
+  await assertFails(bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_u1").update({
+    content: "Message unsent",
+    mediaUrl: null,
+    isDeleted: true,
+    deletedAt: new Date(Date.now() - 250),
+  }));
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_u1").update({
+    content: "Message unsent",
+    mediaUrl: null,
+    isDeleted: true,
+    deletedAt: new Date(Date.now() - 250),
+  }));
+
+  // Participant can hide conversation for self only without overwriting partner entry
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).update({
+    [`hiddenByUid.${ALICE_UID}`]: true,
+    updatedAt: new Date(Date.now() - 200),
+  }));
+  await assertFails(charlieDb.collection("conversations").doc(convId).update({
+    [`hiddenByUid.${CHARLIE_UID}`]: true,
+    updatedAt: new Date(Date.now() - 150),
+  }));
+
+  // Notification preferences: owner-only
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("notifications").set({
+    prefId: "notifications",
+    userId: ALICE_UID,
+    chatMessagesEnabled: true,
+    likesEnabled: true,
+    matchesEnabled: true,
+    callsEnabled: true,
+    friendRequestsEnabled: true,
+    activityAlertsEnabled: false,
+    updatedAt: past,
+  }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("preferences").doc("notifications").get());
+});
+
+// 11. Security Audit Hardening Tests (P1–P3: Privacy, Unread/Typing, Notification Backing, Counter Bounds, Call Delete)
+test("Audit T-A: Private birthday isolation, stealth hideOnlineStatus, and blocked profile/gallery/presence denial", async () => {
+  const aliceDb = googleContext(ALICE_UID).firestore();
+  const bobDb = googleContext(BOB_UID).firestore();
+  const charlieDb = googleContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 1000);
+
+  // T-A4: Cannot write public birthday on create
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).set({
+    userId: ALICE_UID,
+    displayName: "Alice",
+    birthday: "2000-05-15",
+    age: 26,
+    gender: "Female",
+    country: "Philippines",
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Valid create without public birthday, and hideOnlineStatus: true cannot coexist with isOnline: true
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).set({
+    userId: ALICE_UID,
+    displayName: "Alice",
+    age: 26,
+    gender: "Female",
+    country: "Philippines",
+    hideOnlineStatus: true,
+    isOnline: true,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set({
+    userId: ALICE_UID,
+    displayName: "Alice",
+    age: 26,
+    gender: "Female",
+    country: "Philippines",
+    hideOnlineStatus: true,
+    isOnline: false,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Owner cannot later inject non-null birthday into public doc
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    birthday: "2000-05-15",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Owner writes birthday in private_profile/settings; third-party cannot read or write it
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("private_profile").doc("settings").set({
+    userId: ALICE_UID,
+    birthday: "2000-05-15",
+    updatedAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("private_profile").doc("settings").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("private_profile").doc("settings").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("private_profile").doc("settings").set({
+    userId: ALICE_UID,
+    birthday: "1990-01-01",
+    updatedAt: past,
+  }));
+
+  // hideOnlineStatus: true enforces user_presence isOnline: false and blocks other users' get; list is owner-only
+  await assertFails(aliceDb.collection("user_presence").doc(ALICE_UID).set({
+    userId: ALICE_UID,
+    isOnline: true,
+    lastSeen: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).set({
+    userId: ALICE_UID,
+    isOnline: false,
+    lastSeen: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("user_presence").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("user_presence").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("user_presence").get());
+  await assertSucceeds(aliceDb.collection("user_presence").where("userId", "==", ALICE_UID).get());
+
+  // Blocked user cannot get blocker's user profile or list/get gallery photos
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("gallery_photos").doc("gp_1").set({
+    photoId: "gp_1",
+    userId: ALICE_UID,
+    photoUrl: "data:image/jpeg;base64,/9j/4AAQ",
+    createdAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("user_blocks").doc(`block_${ALICE_UID}_${BOB_UID}`).set({
+    blockId: `block_${ALICE_UID}_${BOB_UID}`,
+    blockerId: ALICE_UID,
+    blockedId: BOB_UID,
+    createdAt: past,
+  }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("gallery_photos").doc("gp_1").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("gallery_photos").get());
+  // Non-blocked Charlie can still read Alice's gallery photos
+  await assertSucceeds(charlieDb.collection("users").doc(ALICE_UID).collection("gallery_photos").get());
+});
+
+test("Audit T-B: Conversations unread/typing tampering & required isRead on messages denied", async () => {
+  const aliceDb = googleContext(ALICE_UID).firestore();
+  const bobDb = googleContext(BOB_UID).firestore();
+  const convId = `conv_${ALICE_UID}_${BOB_UID}`;
+  const past = new Date(Date.now() - 1000);
+
+  // Cannot pre-inflate unreadCountByUid on conversation create
+  await assertFails(aliceDb.collection("conversations").doc(convId).set({
+    conversationId: convId,
+    participantUids: [ALICE_UID, BOB_UID],
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 999 },
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).set({
+    conversationId: convId,
+    participantUids: [ALICE_UID, BOB_UID],
+    lastMessage: "Started",
+    lastMessageSenderId: ALICE_UID,
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    typingByUid: {},
+    lastMessageTimestamp: past,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Action 1: Alice cannot inflate Bob's unreadCount by +999 or forge Bob's typing indicator
+  await assertFails(aliceDb.collection("conversations").doc(convId).update({
+    lastMessage: "Hi",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageTimestamp: new Date(Date.now() - 500),
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 999 },
+    updatedAt: new Date(Date.now() - 500),
+  }));
+  await assertFails(aliceDb.collection("conversations").doc(convId).update({
+    lastMessage: "Hi",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageTimestamp: new Date(Date.now() - 500),
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 1 },
+    typingByUid: { [BOB_UID]: new Date(Date.now() - 500) },
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Valid +1 unread update succeeds
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).update({
+    lastMessage: "Hi",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageTimestamp: new Date(Date.now() - 400),
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 1 },
+    updatedAt: new Date(Date.now() - 400),
+  }));
+
+  // Action 2: Bob cannot wipe Alice's unread or set own unread to 500, but can reset own unread to 0
+  await assertFails(bobDb.collection("conversations").doc(convId).update({
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 500 },
+    updatedAt: new Date(Date.now() - 300),
+  }));
+  await assertFails(bobDb.collection("conversations").doc(convId).update({
+    typingByUid: { [ALICE_UID]: new Date(Date.now() - 300) },
+    updatedAt: new Date(Date.now() - 300),
+  }));
+  await assertSucceeds(bobDb.collection("conversations").doc(convId).update({
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    updatedAt: new Date(Date.now() - 250),
+  }));
+
+  // Messages: omitting isRead on create fails
+  await assertFails(aliceDb.collection("conversations").doc(convId).collection("messages").doc("m_no_read").set({
+    messageId: "m_no_read",
+    conversationId: convId,
+    senderId: ALICE_UID,
+    receiverId: BOB_UID,
+    participantUids: [ALICE_UID, BOB_UID],
+    content: "Missing isRead",
+    type: "TEXT",
+    createdAt: past,
+  }));
+});
+
+test("Audit T-C & T-E & T-F: Activity counter inflation, unbacked notifications, nonexistent/suspended calls, and ICE candidate delete", async () => {
+  const aliceDb = googleContext(ALICE_UID).firestore();
+  const bobDb = googleContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 1000);
+  // Create clean /activities post with empty commentIds
+  const actId2 = "act_bounds_2";
+  await assertSucceeds(aliceDb.collection("activities").doc(actId2).set({
+    postId: actId2,
+    userId: ALICE_UID,
+    authorId: ALICE_UID,
+    username: "AlicePH",
+    activityType: "Travel",
+    content: "Bounds check",
+    likes: [],
+    commentIds: [],
+    reactionCounts: {},
+    totalReactions: 0,
+    commentCount: 0,
+    shareCount: 0,
+    timestamp: past,
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Bob cannot react without creating users/bob/activity_reactions/act_bounds_2, nor jump totalReactions to 999
+  await assertFails(bobDb.collection("activities").doc(actId2).update({
+    reactionCounts: { "❤️": 1 },
+    totalReactions: 1,
+    updatedAt: new Date(Date.now() - 500),
+  }));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("activity_reactions").doc(actId2).set({
+    userId: BOB_UID,
+    postId: actId2,
+    emoji: "❤️",
+    updatedAt: past,
+  }));
+  await assertFails(bobDb.collection("activities").doc(actId2).update({
+    reactionCounts: { "❤️": 999 },
+    totalReactions: 999,
+    updatedAt: new Date(Date.now() - 400),
+  }));
+  await assertSucceeds(bobDb.collection("activities").doc(actId2).update({
+    reactionCounts: { "❤️": 1 },
+    totalReactions: 1,
+    updatedAt: new Date(Date.now() - 390),
+  }));
+
+  // Bob cannot inflate commentCount or shareCount by +50, but valid +1 comment/share succeeds
+  await assertFails(bobDb.collection("activities").doc(actId2).update({
+    commentIds: ["c1"],
+    commentCount: 50,
+    updatedAt: new Date(Date.now() - 380),
+  }));
+  await assertFails(bobDb.collection("activities").doc(actId2).update({
+    shareCount: 50,
+    updatedAt: new Date(Date.now() - 370),
+  }));
+  await assertSucceeds(bobDb.collection("activities").doc(actId2).update({
+    commentIds: ["c1"],
+    commentCount: 1,
+    shareCount: 1,
+    updatedAt: new Date(Date.now() - 360),
+  }));
+
+  // Notifications: forged MUTUAL_MATCH / INCOMING_CALL without backing doc must fail
+  await assertFails(aliceDb.collection("notifications").doc("n_fake_match").set({
+    notificationId: "n_fake_match",
+    userId: BOB_UID,
+    senderId: ALICE_UID,
+    title: "Mutual Match",
+    body: "Fake",
+    type: "MUTUAL_MATCH",
+    data: ALICE_UID,
+    isRead: false,
+    createdAt: past,
+  }));
+  await assertFails(aliceDb.collection("notifications").doc("n_fake_call").set({
+    notificationId: "n_fake_call",
+    userId: BOB_UID,
+    senderId: ALICE_UID,
+    title: "Incoming Call",
+    body: "Fake call",
+    type: "INCOMING_CALL",
+    data: "nonexistent_call",
+    isRead: false,
+    createdAt: past,
+  }));
+
+  // Call sessions: calling nonexistent user or suspended user denied
+  await assertFails(aliceDb.collection("call_sessions").doc("call_no_callee").set({
+    callId: "call_no_callee",
+    callerId: ALICE_UID,
+    callerName: "Alice",
+    calleeId: "missing_user_999",
+    calleeName: "Ghost",
+    participantUids: [ALICE_UID, "missing_user_999"].sort(),
+    callType: "AUDIO",
+    status: "RINGING",
+    offerSdp: "v=0",
+    createdAt: past,
+    updatedAt: past,
+  }));
+
+  // Seed Bob active, Alice calls Bob -> Bob cannot delete caller's ICE candidate or active ANSWERED session
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      age: 27,
+      gender: "Male",
+      country: "Philippines",
+      accountStatus: "ACTIVE",
+      directCallsEnabled: true,
+      callPermission: "EVERYONE",
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const callId = "call_cand_owner";
+  const pair = [ALICE_UID, BOB_UID].sort();
+  await assertSucceeds(aliceDb.collection("call_sessions").doc(callId).set({
+    callId,
+    callerId: ALICE_UID,
+    callerName: "Alice",
+    calleeId: BOB_UID,
+    calleeName: "Bob",
+    participantUids: pair,
+    callType: "VIDEO",
+    status: "RINGING",
+    offerSdp: "v=0",
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(aliceDb.collection("call_sessions").doc(callId).collection("candidates").doc("c_a1").set({
+    candidateId: "c_a1",
+    senderId: ALICE_UID,
+    participantUids: pair,
+    sdpMid: "0",
+    sdpMLineIndex: 0,
+    candidate: "candidate:1",
+    createdAt: past,
+  }));
+  // Bob cannot delete Alice's ICE candidate
+  await assertFails(bobDb.collection("call_sessions").doc(callId).collection("candidates").doc("c_a1").delete());
+  // Bob answers call; Bob cannot delete an active ANSWERED call session directly
+  await assertSucceeds(bobDb.collection("call_sessions").doc(callId).update({
+    status: "ANSWERED",
+    answerSdp: "v=0",
+    updatedAt: new Date(Date.now() - 300),
+  }));
+  await assertFails(bobDb.collection("call_sessions").doc(callId).delete());
+  // Alice ends call & deletes own candidate + ended session
+  await assertSucceeds(aliceDb.collection("call_sessions").doc(callId).update({
+    status: "ENDED",
+    updatedAt: new Date(Date.now() - 200),
+  }));
+  await assertSucceeds(aliceDb.collection("call_sessions").doc(callId).collection("candidates").doc("c_a1").delete());
+  await assertSucceeds(bobDb.collection("call_sessions").doc(callId).delete());
+});
+
+

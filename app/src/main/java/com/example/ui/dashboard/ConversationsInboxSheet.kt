@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.dating.NotificationDeepLinkTarget
+import com.example.data.dating.NotificationRouter
 import com.example.data.model.Conversation
 import com.example.data.model.NotificationRecord
 import com.example.data.model.UserProfile
@@ -68,7 +70,8 @@ fun ConversationsInboxSheet(
     conversations: List<Conversation>,
     membersById: Map<String, UserProfile>,
     onDismiss: () -> Unit,
-    onSelectPartner: (UserProfile) -> Unit
+    onSelectPartner: (UserProfile) -> Unit,
+    onHideConversation: ((String) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -239,7 +242,8 @@ fun NotificationsInboxSheet(
     onDismiss: () -> Unit,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
-    onSelectPartner: (UserProfile) -> Unit
+    onSelectPartner: (UserProfile) -> Unit,
+    onRouteNotification: ((NotificationRecord, NotificationDeepLinkTarget) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -312,7 +316,11 @@ fun NotificationsInboxSheet(
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     if (!notif.isRead) onMarkRead(notif.notificationId)
-                                    if (sender != null) {
+                                    val routeCallback = onRouteNotification
+                                    if (routeCallback != null) {
+                                        onDismiss()
+                                        routeCallback(notif, NotificationRouter.resolveTarget(notif))
+                                    } else if (sender != null) {
                                         onDismiss()
                                         onSelectPartner(sender)
                                     }

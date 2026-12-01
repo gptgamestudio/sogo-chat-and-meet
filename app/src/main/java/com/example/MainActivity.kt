@@ -557,10 +557,13 @@ fun TwoDestinationNavigator(
             val hasCamera = !needCamera || grants[Manifest.permission.CAMERA] == true ||
                 ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             if (hasMic && hasCamera) {
+                val isMatched = dashboardState.datingMatches.any { callee.userId in it.participantUids }
                 callViewModel.startOutgoingCall(
                     callee = callee,
                     callerProfile = dashboardState.currentUserProfile,
-                    callType = callType
+                    callType = callType,
+                    callerFriendStatus = dashboardState.friendStatusByUserId[callee.userId] ?: FriendStatus.NONE,
+                    isMatched = isMatched
                 )
             } else {
                 val msg = if (needCamera) {
@@ -583,10 +586,13 @@ fun TwoDestinationNavigator(
             ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) {
+            val isMatched = dashboardState.datingMatches.any { callee.userId in it.participantUids }
             callViewModel.startOutgoingCall(
                 callee = callee,
                 callerProfile = dashboardState.currentUserProfile,
-                callType = callType
+                callType = callType,
+                callerFriendStatus = dashboardState.friendStatusByUserId[callee.userId] ?: FriendStatus.NONE,
+                isMatched = isMatched
             )
         } else {
             pendingIncomingAccept = false
@@ -659,6 +665,9 @@ fun TwoDestinationNavigator(
                 },
                 onVideoCallMember = { member ->
                     launchOutgoingCallWithPermission(member, "VIDEO")
+                },
+                onAudioCallMember = { member ->
+                    launchOutgoingCallWithPermission(member, "AUDIO")
                 },
                 coroutineScope = coroutineScope,
                 onSignOut = {

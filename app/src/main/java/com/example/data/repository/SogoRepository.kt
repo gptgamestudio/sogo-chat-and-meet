@@ -2,17 +2,24 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.data.dating.CallEligibilityResult
+import com.example.data.dating.CallPermissionEvaluator
+import com.example.data.dating.CallPermissionMode
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
 import com.example.data.model.BlockRecord
 import com.example.data.model.CallSession
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
+import com.example.data.model.DatingLikeRecord
+import com.example.data.model.DatingMatchRecord
 import com.example.data.model.FavoriteRecord
 import com.example.data.model.FollowRecord
 import com.example.data.model.FriendRequest
+import com.example.data.model.FriendStatus
 import com.example.data.model.GalleryPhoto
 import com.example.data.model.IceCandidateRecord
+import com.example.data.model.NotificationPreferences
 import com.example.data.model.NotificationRecord
 import com.example.data.model.ProfileLikeRecord
 import com.example.data.model.ProfileVisitorRecord
@@ -21,6 +28,7 @@ import com.example.data.util.OperationType
 import com.example.data.util.handleFirestoreError
 import com.example.ui.auth.isGoogleAuthenticatedUser
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.GoogleAuthProvider
@@ -178,6 +186,37 @@ interface SogoDataSource {
     suspend fun reportActivityPost(post: ActivityPost, reason: String, details: String?) {}
     suspend fun toggleChatMessageReaction(conversationId: String, messageId: String, emoji: String) {}
 
+    // --- Global Dating Swipes, Matches, Call Permissions & Preferences ---
+    fun observeDatingLikesGiven(): Flow<List<DatingLikeRecord>> = emptyFlow()
+    fun observeDatingLikesReceived(): Flow<List<DatingLikeRecord>> = emptyFlow()
+    fun observeDatingPassIds(): Flow<Set<String>> = emptyFlow()
+    fun observeDatingMatches(): Flow<List<DatingMatchRecord>> = emptyFlow()
+    suspend fun swipeLikeUser(
+        targetMember: UserProfile,
+        myProfile: UserProfile?,
+        isSuperLike: Boolean = false
+    ): DatingMatchRecord? = null
+    suspend fun passDatingUser(targetUid: String) {}
+    suspend fun unmatchDatingUser(matchId: String) {}
+    suspend fun updateCallPermissionSettings(callPermission: String, directCallsEnabled: Boolean) {}
+    fun observeNotificationPreferences(): Flow<NotificationPreferences> = emptyFlow()
+    suspend fun saveNotificationPreferences(preferences: NotificationPreferences) {}
+    suspend fun finishCallSession(
+        callId: String,
+        status: String,
+        durationSeconds: Long = 0L,
+        endedReason: String? = null
+    ) {
+        updateCallStatus(callId, status)
+    }
+    suspend fun loadOlderMessages(
+        conversationId: String,
+        beforeCreatedAt: Timestamp?,
+        pageSize: Long = 50L
+    ): List<ChatMessage> = emptyList()
+    suspend fun unsendMessage(conversationId: String, messageId: String) {}
+    suspend fun hideConversationForMe(conversationId: String) {}
+
     suspend fun deleteUserAccount(googleIdToken: String? = null)
 }
 
@@ -203,6 +242,7 @@ class SogoRepository(
     private val favoritesRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val profileLikesRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val profileVisitorsRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val datingPassesRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val cachedMemberProfiles = LinkedHashMap<String, UserProfile>()
     private var lastMemberSnapshot: DocumentSnapshot? = null
@@ -245,7 +285,30 @@ class SogoRepository(
             return@callbackFlow
         }
         val path = "users/$userId"
-        val registration = db.collection("users").document(userId)
+        val isOwnProfile = auth.currentUser?.uid == userId
+        var latestPublicProfile: UserProfile? = null
+        var hasLoadedPublic = false
+        var latestPrivateBirthday: String? = null
+        var hasLoadedPrivate = !isOwnProfile
+
+        fun emitCombined() {
+            if (!hasLoadedPublic) return
+            val currentPublic = latestPublicProfile
+            if (currentPublic == null) {
+                trySend(null)
+                return
+            }
+            if (!hasLoadedPrivate) return
+            val resolvedBirthday = latestPrivateBirthday ?: currentPublic.birthday
+            val merged = if (resolvedBirthday != currentPublic.birthday) {
+                currentPublic.copy(birthday = resolvedBirthday)
+            } else {
+                currentPublic
+            }
+            trySend(merged)
+        }
+
+        val publicRegistration = db.collection("users").document(userId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     if (auth.currentUser?.uid == userId) {
@@ -254,10 +317,29 @@ class SogoRepository(
                     close(error)
                     return@addSnapshotListener
                 }
-                val profile = snapshot?.toObject(UserProfile::class.java)
-                trySend(profile)
+                latestPublicProfile = snapshot?.toObject(UserProfile::class.java)
+                hasLoadedPublic = true
+                emitCombined()
             }
-        awaitClose { registration.remove() }
+
+        val privateRegistration = if (isOwnProfile) {
+            db.collection("users").document(userId)
+                .collection("private_profile").document("settings")
+                .addSnapshotListener { snapshot, error ->
+                    if (error == null) {
+                        latestPrivateBirthday = snapshot?.getString("birthday")?.takeIf { it.isNotBlank() }
+                    }
+                    hasLoadedPrivate = true
+                    emitCombined()
+                }
+        } else {
+            null
+        }
+
+        awaitClose {
+            publicRegistration.remove()
+            privateRegistration?.remove()
+        }
     }
 
     override fun observeMembers(): Flow<List<UserProfile>> = flow {
@@ -441,10 +523,11 @@ class SogoRepository(
             .take(25)
 
         val docRef = db.collection("users").document(uid)
+        val privateProfileRef = docRef.collection("private_profile").document("settings")
+        val effectiveOnline = !profile.hideOnlineStatus
         val updatePayload = mutableMapOf<String, Any?>(
             "username" to safeUsername,
             "displayName" to safeDisplayName,
-            "birthday" to safeBirthday,
             "age" to profile.age,
             "gender" to safeGender,
             "country" to safeCountry,
@@ -465,7 +548,7 @@ class SogoRepository(
             "hideOnlineStatus" to profile.hideOnlineStatus,
             "hideAge" to profile.hideAge,
             "hideLocation" to profile.hideLocation,
-            "isOnline" to true,
+            "isOnline" to effectiveOnline,
             "role" to "member",
             "lastActive" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -481,10 +564,21 @@ class SogoRepository(
                 }
                 docRef.set(createPayload).await()
             } else {
-                // Update only allowed mutable keys so owner-managed accountStatus remains intact
+                // Scrub any legacy public birthday field while keeping owner-managed fields intact
+                if (existing.contains("birthday")) {
+                    updatePayload["birthday"] = FieldValue.delete()
+                }
                 docRef.update(updatePayload).await()
             }
-            lastCommittedPresenceByUid[uid] = true
+            val privatePayload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeBirthday != null) {
+                privatePayload["birthday"] = safeBirthday
+            }
+            privateProfileRef.set(privatePayload).await()
+            lastCommittedPresenceByUid[uid] = effectiveOnline
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -571,11 +665,17 @@ class SogoRepository(
             "hideLocation" to hideLocation,
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        if (hideOnlineStatus) {
+            updateMap["isOnline"] = false
+        }
         if (relationshipStatus != null) {
             updateMap["relationshipStatus"] = relationshipStatus.trim().takeIf { it.isNotBlank() }?.take(40)
         }
         try {
             docRef.update(updateMap).await()
+            if (hideOnlineStatus) {
+                updatePresence(isOnline = false, force = true)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -589,10 +689,6 @@ class SogoRepository(
         presenceMutex.withLock {
             val nowMs = System.currentTimeMillis()
             val lastAttemptMs = lastPresenceAttemptMsByUid[uid] ?: 0L
-            if (!force) {
-                if (lastCommittedPresenceByUid[uid] == isOnline) return
-                if ((nowMs - lastAttemptMs) < PRESENCE_THROTTLE_MS) return
-            }
             val userDoc = db.collection("users").document(uid)
             val presenceDoc = db.collection("user_presence").document(uid)
             try {
@@ -600,10 +696,16 @@ class SogoRepository(
                 if (!userSnapshot.exists()) {
                     return
                 }
+                val isOnlineHidden = userSnapshot.getBoolean("hideOnlineStatus") == true
+                val effectiveOnline = if (isOnlineHidden) false else isOnline
+                if (!force) {
+                    if (lastCommittedPresenceByUid[uid] == effectiveOnline) return
+                    if ((nowMs - lastAttemptMs) < PRESENCE_THROTTLE_MS) return
+                }
                 // Do NOT mutate users/{uid}.updatedAt on presence toggles so 50k users do not shuffle the discovery index
                 userDoc.update(
                     mapOf(
-                        "isOnline" to isOnline,
+                        "isOnline" to effectiveOnline,
                         "lastActive" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -611,12 +713,12 @@ class SogoRepository(
                 presenceDoc.set(
                     mapOf(
                         "userId" to uid,
-                        "isOnline" to isOnline,
+                        "isOnline" to effectiveOnline,
                         "lastSeen" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                lastCommittedPresenceByUid[uid] = isOnline
+                lastCommittedPresenceByUid[uid] = effectiveOnline
                 lastPresenceAttemptMsByUid[uid] = nowMs
             } catch (e: CancellationException) {
                 throw e
@@ -852,6 +954,70 @@ class SogoRepository(
         }
     }
 
+    override suspend fun loadOlderMessages(
+        conversationId: String,
+        beforeCreatedAt: Timestamp?,
+        pageSize: Long
+    ): List<ChatMessage> {
+        val uid = requireUserId()
+        if (conversationId.isBlank() || beforeCreatedAt == null) return emptyList()
+        return try {
+            val snap = db.collection("conversations").document(conversationId).collection("messages")
+                .whereArrayContains("participantUids", uid)
+                .whereLessThan("createdAt", beforeCreatedAt)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(pageSize.coerceIn(10L, 100L))
+                .get()
+                .await()
+            snap.toObjects(ChatMessage::class.java).reversed()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override suspend fun unsendMessage(conversationId: String, messageId: String) {
+        requireUserId()
+        if (conversationId.isBlank() || messageId.isBlank()) return
+        val docRef = db.collection("conversations").document(conversationId)
+            .collection("messages").document(messageId)
+        try {
+            docRef.update(
+                mapOf(
+                    "content" to "Message unsent",
+                    "mediaUrl" to null,
+                    "isDeleted" to true,
+                    "deletedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun hideConversationForMe(conversationId: String) {
+        val uid = requireUserId()
+        if (conversationId.isBlank()) return
+        val convRef = db.collection("conversations").document(conversationId)
+        try {
+            convRef.update(
+                mapOf(
+                    "hiddenByUid.$uid" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, convRef.path)
+            throw e
+        }
+    }
+
     // --- Safety: Blocking & Reporting ---
 
     override suspend fun blockUser(blockedId: String) {
@@ -873,6 +1039,16 @@ class SogoRepository(
             try {
                 val friendReqId = getFriendRequestIdForUsers(blockedId)
                 db.collection("friend_requests").document(friendReqId).delete().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+            // Unmatch if previously matched
+            try {
+                val pair = listOf(uid, blockedId).sorted()
+                val matchDoc = db.collection("dating_matches").document("match_${pair[0]}_${pair[1]}")
+                if (matchDoc.get().await().exists()) {
+                    matchDoc.delete().await()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {}
@@ -1540,15 +1716,26 @@ class SogoRepository(
     }
 
     override suspend fun acceptFriendRequest(requestId: String) {
-        requireUserId()
+        val uid = requireUserId()
         val docRef = db.collection("friend_requests").document(requestId)
         try {
+            val snap = docRef.get().await()
+            val req = snap.toObject(FriendRequest::class.java)
             docRef.update(
                 mapOf(
                     "status" to "ACCEPTED",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (req != null && req.requesterId.isNotBlank() && req.requesterId != uid) {
+                createCrossUserNotification(
+                    targetUid = req.requesterId,
+                    type = "FRIEND_ACCEPTED",
+                    title = "🤝 Friend Request Accepted",
+                    body = "You are now connected as friends on SOGO CHAT & MEET!",
+                    data = uid
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1657,6 +1844,42 @@ class SogoRepository(
                 }
             }
 
+        // Enforce callee call permission settings cleanly before writing signaling doc
+        val latestCallee = runCatching {
+            db.collection("users").document(callee.userId).get().await().toObject(UserProfile::class.java)
+        }.getOrNull() ?: callee
+        val myBlockSnap = runCatching {
+            db.collection("user_blocks").document("block_${uid}_${callee.userId}").get().await()
+        }.getOrNull()
+        val theirBlockSnap = runCatching {
+            db.collection("user_blocks").document("block_${callee.userId}_${uid}").get().await()
+        }.getOrNull()
+        val isBlockedPair = myBlockSnap?.exists() == true || theirBlockSnap?.exists() == true
+        val pairSorted = listOf(uid, callee.userId).sorted()
+        val friendReqSnap = runCatching {
+            db.collection("friend_requests").document("fr_${pairSorted[0]}_${pairSorted[1]}").get().await()
+        }.getOrNull()
+        val friendStatus = when {
+            friendReqSnap?.exists() != true -> FriendStatus.NONE
+            friendReqSnap.getString("status") == "ACCEPTED" -> FriendStatus.FRIENDS
+            friendReqSnap.getString("requesterId") == uid -> FriendStatus.REQUEST_SENT
+            else -> FriendStatus.REQUEST_RECEIVED
+        }
+        val matchSnap = runCatching {
+            db.collection("dating_matches").document("match_${pairSorted[0]}_${pairSorted[1]}").get().await()
+        }.getOrNull()
+        val isMatched = matchSnap?.exists() == true && matchSnap.getString("status") == "MATCHED"
+        val eligibility = CallPermissionEvaluator.evaluate(
+            callerUid = uid,
+            callee = latestCallee,
+            isBlocked = isBlockedPair,
+            friendStatus = friendStatus,
+            isMatched = isMatched
+        )
+        if (eligibility is CallEligibilityResult.Denied) {
+            throw IllegalStateException(eligibility.reason)
+        }
+
         val callId = "call_${UUID.randomUUID().toString().replace("-", "")}"
         val participants = listOf(uid, callee.userId).sorted()
         val docRef = db.collection("call_sessions").document(callId)
@@ -1670,6 +1893,7 @@ class SogoRepository(
             "callType" to if (callType == "AUDIO") "AUDIO" else "VIDEO",
             "status" to "RINGING",
             "offerSdp" to offerSdp,
+            "durationSeconds" to 0L,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -1681,6 +1905,13 @@ class SogoRepository(
         }
         try {
             docRef.set(payload).await()
+            createCrossUserNotification(
+                targetUid = callee.userId,
+                type = "INCOMING_CALL",
+                title = if (callType == "AUDIO") "📞 Incoming Audio Call" else "📹 Incoming Video Call",
+                body = "${callerName.trim().ifBlank { "Someone" }} is calling you on SOGO.",
+                data = callId
+            )
             return callId
         } catch (e: CancellationException) {
             throw e
@@ -1710,15 +1941,27 @@ class SogoRepository(
     }
 
     override suspend fun updateCallStatus(callId: String, status: String) {
+        finishCallSession(callId = callId, status = status, durationSeconds = 0L, endedReason = null)
+    }
+
+    override suspend fun finishCallSession(
+        callId: String,
+        status: String,
+        durationSeconds: Long,
+        endedReason: String?
+    ) {
         requireUserId()
         val docRef = db.collection("call_sessions").document(callId)
+        val payload = mutableMapOf<String, Any?>(
+            "status" to status,
+            "durationSeconds" to durationSeconds.coerceIn(0L, 86_400L),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        endedReason?.trim()?.takeIf { it.isNotBlank() }?.let {
+            payload["endedReason"] = it.take(80)
+        }
         try {
-            docRef.update(
-                mapOf(
-                    "status" to status,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            docRef.update(payload).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2455,6 +2698,39 @@ class SogoRepository(
                 try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
 
+            val ownPrefs = try {
+                db.collection("users").document(uid).collection("preferences").get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownPrefs?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            val ownDatingLikes = try {
+                db.collection("dating_likes").whereEqualTo("likerId", uid).get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownDatingLikes?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            val ownDatingPasses = try {
+                db.collection("dating_passes").whereEqualTo("userId", uid).get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownDatingPasses?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            try {
+                db.collection("users").document(uid)
+                    .collection("private_profile").document("settings")
+                    .delete().await()
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+
             docRef.delete().await()
             lastCommittedPresenceByUid.remove(uid)
 
@@ -2472,6 +2748,272 @@ class SogoRepository(
                 try { docRef.set(userBackupData).await() } catch (_: Exception) {}
             }
             handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            throw e
+        }
+    }
+
+    // --- Global Dating Swipes, Mutual Matches, Call Permissions & Notification Preferences ---
+
+    override fun observeDatingLikesGiven(): Flow<List<DatingLikeRecord>> = flow {
+        val uid = requireUserId()
+        db.collection("dating_likes")
+            .whereEqualTo("likerId", uid)
+            .limit(200L)
+            .snapshots()
+            .map { snap -> snap.toObjects(DatingLikeRecord::class.java) }
+            .catch { error ->
+                if (error !is CancellationException && auth.currentUser != null) {
+                    handleFirestoreError(error, OperationType.LIST, "dating_likes")
+                }
+                throw error
+            }
+            .collect { emit(it) }
+    }
+
+    override fun observeDatingLikesReceived(): Flow<List<DatingLikeRecord>> = flow {
+        val uid = requireUserId()
+        db.collection("dating_likes")
+            .whereEqualTo("likedId", uid)
+            .limit(200L)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(DatingLikeRecord::class.java)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { error ->
+                if (error !is CancellationException && auth.currentUser != null) {
+                    handleFirestoreError(error, OperationType.LIST, "dating_likes")
+                }
+                throw error
+            }
+            .collect { emit(it) }
+    }
+
+    override fun observeDatingPassIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        suspend fun fetchPasses(): Set<String> = try {
+            db.collection("dating_passes")
+                .whereEqualTo("userId", uid)
+                .limit(200L)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { it.getString("passedId") }
+                .toSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptySet()
+        }
+        emit(fetchPasses())
+        datingPassesRefreshSignal.collect { emit(fetchPasses()) }
+    }
+
+    override fun observeDatingMatches(): Flow<List<DatingMatchRecord>> = flow {
+        val uid = requireUserId()
+        db.collection("dating_matches")
+            .whereArrayContains("participantUids", uid)
+            .limit(150L)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(DatingMatchRecord::class.java)
+                    .filter { it.status == "MATCHED" }
+                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { error ->
+                if (error !is CancellationException && auth.currentUser != null) {
+                    handleFirestoreError(error, OperationType.LIST, "dating_matches")
+                }
+                throw error
+            }
+            .collect { emit(it) }
+    }
+
+    override suspend fun swipeLikeUser(
+        targetMember: UserProfile,
+        myProfile: UserProfile?,
+        isSuperLike: Boolean
+    ): DatingMatchRecord? {
+        val uid = requireUserId()
+        val targetUid = targetMember.userId.trim()
+        if (targetUid.isBlank() || targetUid == uid) return null
+
+        val likeId = "dlike_${uid}_${targetUid}"
+        val likeRef = db.collection("dating_likes").document(likeId)
+        val myName = myProfile?.displayName?.trim()?.ifBlank { "SOGO Member" }?.take(60) ?: "SOGO Member"
+
+        try {
+            val existingLike = likeRef.get().await()
+            if (!existingLike.exists()) {
+                val payload = mutableMapOf<String, Any?>(
+                    "likeId" to likeId,
+                    "likerId" to uid,
+                    "likedId" to targetUid,
+                    "isSuperLike" to isSuperLike,
+                    "likerName" to myName,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                myProfile?.photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
+                    payload["likerPhotoUrl"] = it
+                }
+                likeRef.set(payload).await()
+            }
+
+            runCatching {
+                db.collection("dating_passes").document("dpass_${uid}_${targetUid}").delete().await()
+                datingPassesRefreshSignal.tryEmit(Unit)
+            }
+
+            val reverseLikeId = "dlike_${targetUid}_${uid}"
+            val reverseSnap = db.collection("dating_likes").document(reverseLikeId).get().await()
+            if (reverseSnap.exists()) {
+                val pair = listOf(uid, targetUid).sorted()
+                val matchId = "match_${pair[0]}_${pair[1]}"
+                val matchRef = db.collection("dating_matches").document(matchId)
+                val existingMatch = matchRef.get().await()
+                val isSuperMatch = isSuperLike || (reverseSnap.getBoolean("isSuperLike") == true)
+                if (!existingMatch.exists()) {
+                    val matchPayload = mapOf(
+                        "matchId" to matchId,
+                        "participantUids" to pair,
+                        "status" to "MATCHED",
+                        "initiatorId" to uid,
+                        "isSuperMatch" to isSuperMatch,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    matchRef.set(matchPayload).await()
+                    createCrossUserNotification(
+                        targetUid = targetUid,
+                        type = "MUTUAL_MATCH",
+                        title = "💘 It's a Mutual Match!",
+                        body = "$myName liked you back! Say hi or start a call.",
+                        data = uid
+                    )
+                }
+                return DatingMatchRecord(
+                    id = matchId,
+                    matchId = matchId,
+                    participantUids = pair,
+                    status = "MATCHED",
+                    initiatorId = uid,
+                    isSuperMatch = isSuperMatch
+                )
+            } else {
+                createCrossUserNotification(
+                    targetUid = targetUid,
+                    type = if (isSuperLike) "SUPER_LIKE" else "DATING_LIKE",
+                    title = if (isSuperLike) "⭐ $myName Super Liked you!" else "💖 $myName liked your profile",
+                    body = "Open Likes to see who liked you and match back!",
+                    data = uid
+                )
+                return null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, likeRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun passDatingUser(targetUid: String) {
+        val uid = requireUserId()
+        val cleanTarget = targetUid.trim()
+        if (cleanTarget.isBlank() || cleanTarget == uid) return
+        val passId = "dpass_${uid}_${cleanTarget}"
+        val docRef = db.collection("dating_passes").document(passId)
+        try {
+            docRef.set(
+                mapOf(
+                    "passId" to passId,
+                    "userId" to uid,
+                    "passedId" to cleanTarget,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            datingPassesRefreshSignal.tryEmit(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+        }
+    }
+
+    override suspend fun unmatchDatingUser(matchId: String) {
+        requireUserId()
+        if (matchId.isBlank()) return
+        val docRef = db.collection("dating_matches").document(matchId)
+        try {
+            docRef.update(
+                mapOf(
+                    "status" to "UNMATCHED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun updateCallPermissionSettings(callPermission: String, directCallsEnabled: Boolean) {
+        val uid = requireUserId()
+        val safePermission = CallPermissionMode.fromWire(callPermission).wireValue
+        val docRef = db.collection("users").document(uid)
+        try {
+            docRef.update(
+                mapOf(
+                    "callPermission" to safePermission,
+                    "directCallsEnabled" to directCallsEnabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    override fun observeNotificationPreferences(): Flow<NotificationPreferences> = flow {
+        val uid = requireUserId()
+        db.collection("users").document(uid)
+            .collection("preferences").document("notifications")
+            .snapshots()
+            .map { snap -> snap.toObject(NotificationPreferences::class.java) ?: NotificationPreferences(userId = uid) }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(NotificationPreferences(userId = uid))
+            }
+            .collect { emit(it) }
+    }
+
+    override suspend fun saveNotificationPreferences(preferences: NotificationPreferences) {
+        val uid = requireUserId()
+        val docRef = db.collection("users").document(uid)
+            .collection("preferences").document("notifications")
+        try {
+            docRef.set(
+                mapOf(
+                    "prefId" to "notifications",
+                    "userId" to uid,
+                    "chatMessagesEnabled" to preferences.chatMessagesEnabled,
+                    "likesEnabled" to preferences.likesEnabled,
+                    "matchesEnabled" to preferences.matchesEnabled,
+                    "callsEnabled" to preferences.callsEnabled,
+                    "friendRequestsEnabled" to preferences.friendRequestsEnabled,
+                    "activityAlertsEnabled" to preferences.activityAlertsEnabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
             throw e
         }
     }

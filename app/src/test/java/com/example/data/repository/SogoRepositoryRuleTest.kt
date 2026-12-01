@@ -211,7 +211,12 @@ class SogoRepositoryRuleTest : FirestoreEmulatorTestBase() {
 
     val bobUid = signInTestUser(BOB_EMAIL)
     val bobRepo = SogoRepository(firestore, auth)
-    val bobProfile = UserProfile(userId = bobUid, displayName = "Bob", age = 26)
+    val bobProfile = UserProfile(userId = bobUid, displayName = "Bob", age = 26, gender = "Male", country = "Philippines")
+    runStep("bob_saveProfile") {
+      withTimeout(DEFAULT_TIMEOUT_MS) {
+        bobRepo.saveUserProfile(bobProfile)
+      }
+    }
 
     // Alice initiates free VIDEO call session to Bob
     signInTestUser(ALICE_EMAIL)

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
@@ -77,6 +78,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1188,6 +1190,39 @@ fun ProfileAndChatScreen(
                             }
                         }
 
+                        if (uiState.hasMoreOlderMessages) {
+                            item(key = "load_older_messages_header") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.loadOlderMessages() },
+                                        enabled = !uiState.isLoadingOlderMessages,
+                                        border = BorderStroke(1.dp, OutlineGold),
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("load_older_messages_button")
+                                    ) {
+                                        if (uiState.isLoadingOlderMessages) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                color = GoldLight,
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Loading earlier messages...", color = GoldLight, fontSize = 12.sp)
+                                        } else {
+                                            Text("Load earlier messages", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         val currentUid = viewModel.getCurrentUserId()
                         items(items = uiState.messages, key = { it.messageId }) { msg ->
                             ChatMessageBubble(
@@ -1200,6 +1235,9 @@ fun ProfileAndChatScreen(
                                 },
                                 onReportContent = { flagged ->
                                     pendingContentReportMessage = flagged
+                                },
+                                onUnsend = {
+                                    viewModel.unsendMessage(msg.messageId)
                                 }
                             )
                         }
@@ -2242,9 +2280,16 @@ fun ChatMessageBubble(
     currentUserId: String? = null,
     onImageClick: (String) -> Unit = {},
     onToggleReaction: (String) -> Unit = {},
-    onReportContent: (ChatMessage) -> Unit = {}
+    onReportContent: (ChatMessage) -> Unit = {},
+    onUnsend: () -> Unit = {}
 ) {
-    val bubbleColor = if (isFromMe) BurgundyPrimary else MatteBlackCard
+    val bubbleColor = if (message.isDeleted) {
+        MatteBlackSurfaceVariant
+    } else if (isFromMe) {
+        BurgundyPrimary
+    } else {
+        MatteBlackCard
+    }
     val shape = if (isFromMe) {
         RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
     } else {
@@ -2255,8 +2300,42 @@ fun ChatMessageBubble(
     val formattedTime = message.createdAt?.toDate()?.let { timeFormat.format(it) } ?: "Just now"
     var showReactionBar by remember { mutableStateOf(false) }
     var showAllReactionsDialog by remember { mutableStateOf(false) }
+    var showUnsendConfirm by remember { mutableStateOf(false) }
 
     val myReaction = if (!currentUserId.isNullOrBlank()) message.reactions[currentUserId] else null
+
+    if (showUnsendConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnsendConfirm = false },
+            title = { Text("Unsend Message?", color = TextWhite, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This replaces the message content with \"Message unsent\" for both participants.",
+                    color = TextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUnsendConfirm = false
+                        showReactionBar = false
+                        onUnsend()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRed),
+                    modifier = Modifier.testTag("confirm_unsend_message_button")
+                ) {
+                    Text("Unsend", color = TextWhite, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnsendConfirm = false }) {
+                    Text("Cancel", color = GoldLight)
+                }
+            },
+            containerColor = MatteBlackSurface
+        )
+    }
 
     if (showAllReactionsDialog) {
         AllEmojisPickerDialog(
@@ -2278,16 +2357,16 @@ fun ChatMessageBubble(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (isFromMe) Arrangement.End else Arrangement.Start
         ) {
-            if (isFromMe) {
+            if (isFromMe && !message.isDeleted) {
                 IconButton(
                     onClick = { showReactionBar = !showReactionBar },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .testTag("react_message_button_${message.messageId}")
                 ) {
                     Icon(
                         imageVector = Icons.Default.AddReaction,
-                        contentDescription = "React with emoji",
+                        contentDescription = "React or unsend message",
                         tint = if (myReaction != null) GoldAccent else TextDim,
                         modifier = Modifier.size(16.dp)
                     )
@@ -2297,13 +2376,24 @@ fun ChatMessageBubble(
             Surface(
                 shape = shape,
                 color = bubbleColor,
-                border = if (isFromMe) CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(BurgundyLight, GoldAccent))) else CardDefaults.outlinedCardBorder(),
+                border = if (isFromMe && !message.isDeleted) {
+                    CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(BurgundyLight, GoldAccent)))
+                } else {
+                    CardDefaults.outlinedCardBorder()
+                },
                 modifier = Modifier
                     .widthIn(max = 280.dp)
-                    .clickable { showReactionBar = !showReactionBar }
+                    .clickable(enabled = !message.isDeleted) { showReactionBar = !showReactionBar }
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    when (message.type) {
+                    if (message.isDeleted) {
+                        Text(
+                            text = "Message unsent",
+                            color = TextMuted,
+                            fontSize = 13.sp,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                        )
+                    } else when (message.type) {
                         "IMAGE" -> {
                             val imageUrl = message.mediaUrl
                             if (!imageUrl.isNullOrBlank()) {
@@ -2405,7 +2495,7 @@ fun ChatMessageBubble(
                 }
             }
 
-            if (!isFromMe) {
+            if (!isFromMe && !message.isDeleted) {
                 IconButton(
                     onClick = { showReactionBar = !showReactionBar },
                     modifier = Modifier
@@ -2436,7 +2526,7 @@ fun ChatMessageBubble(
         }
 
         // Displayed Message Reactions Row
-        if (message.reactions.isNotEmpty()) {
+        if (!message.isDeleted && message.reactions.isNotEmpty()) {
             val grouped = message.reactions.values.groupingBy { it }.eachCount()
             Row(
                 modifier = Modifier.padding(top = 4.dp),
@@ -2473,7 +2563,7 @@ fun ChatMessageBubble(
         }
 
         // Expandable Quick Reaction Selector Bar
-        AnimatedVisibility(visible = showReactionBar) {
+        AnimatedVisibility(visible = showReactionBar && !message.isDeleted) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MatteBlackSurface,
@@ -2520,7 +2610,37 @@ fun ChatMessageBubble(
                             Text(text = "+ All", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    if (!isFromMe) {
+                    if (isFromMe && !message.isDeleted) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF3A1219),
+                            border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showUnsendConfirm = true }
+                                .testTag("unsend_message_chip_${message.messageId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = AlertRed,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Unsend",
+                                    color = TextWhite,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else if (!isFromMe && !message.isDeleted) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color(0xFF3A1219),

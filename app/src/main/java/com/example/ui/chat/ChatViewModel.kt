@@ -34,6 +34,8 @@ data class ChatUiState(
     val isPartnerTyping: Boolean = false,
     val inputText: String = "",
     val isSending: Boolean = false,
+    val isLoadingOlderMessages: Boolean = false,
+    val hasMoreOlderMessages: Boolean = false,
     val isBlocked: Boolean = false,
     val isBlockedByMe: Boolean = false,
     val reportSubmitted: Boolean = false,
@@ -54,6 +56,7 @@ class ChatViewModel(
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     private val activePartner = MutableStateFlow<UserProfile?>(null)
+    private val _olderMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _blockedUserIds = MutableStateFlow<Set<String>>(emptySet())
     private val _myBlockedUserIds = MutableStateFlow<Set<String>>(emptySet())
     private val markedReadMessageIds = mutableSetOf<String>()
@@ -169,20 +172,27 @@ class ChatViewModel(
                     val convId = _uiState.value.conversationId
                     val blockedNow = _blockedUserIds.value
                     val isBlockedPair = blockedNow.contains(partnerId)
-                    val filteredMessages = if (isBlockedPair) {
+                    val mergedMessages = if (isBlockedPair) {
                         emptyList()
                     } else {
-                        msgList.filterNot { blockedNow.contains(it.senderId) }
+                        (_olderMessages.value + msgList)
+                            .associateBy { it.messageId }
+                            .values
+                            .filterNot { blockedNow.contains(it.senderId) }
+                            .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                     }
 
                     _uiState.update { state ->
                         if (state.partnerProfile?.userId == partnerId) {
                             state.copy(
                                 isBlocked = isBlockedPair,
-                                messages = filteredMessages
+                                messages = mergedMessages,
+                                hasMoreOlderMessages = !isBlockedPair && (msgList.size >= 100 || state.hasMoreOlderMessages)
                             )
                         } else state
                     }
+
+                    val filteredMessages = mergedMessages
 
                     // Do not mark messages from a blocked user as read
                     if (convId != null && !isBlockedPair) {
@@ -251,6 +261,7 @@ class ChatViewModel(
             markedReadMessageIds.clear()
             typingIdleJob?.cancel()
             lastTypingSentAtMs = 0L
+            _olderMessages.value = emptyList()
             _uiState.value = ChatUiState(
                 partnerProfile = partner,
                 isBlocked = blockedNow,
@@ -296,6 +307,7 @@ class ChatViewModel(
         typingIdleJob?.cancel()
         partnerGalleryJob?.cancel()
         markedReadMessageIds.clear()
+        _olderMessages.value = emptyList()
         activePartner.value = null
         _uiState.value = ChatUiState()
         if (!prevConvId.isNullOrBlank()) {
@@ -445,6 +457,83 @@ class ChatViewModel(
         }
     }
 
+    fun loadOlderMessages() {
+        val convId = _uiState.value.conversationId ?: return
+        if (_uiState.value.isBlocked || _uiState.value.isLoadingOlderMessages) return
+        val earliestTimestamp = _uiState.value.messages
+            .mapNotNull { it.createdAt }
+            .minByOrNull { it.toDate().time }
+            ?: return
+
+        _uiState.update { it.copy(isLoadingOlderMessages = true) }
+        viewModelScope.launch {
+            try {
+                val olderBatch = repository.loadOlderMessages(
+                    conversationId = convId,
+                    beforeCreatedAt = earliestTimestamp,
+                    pageSize = OLDER_MESSAGES_PAGE_SIZE
+                )
+                if (olderBatch.isNotEmpty()) {
+                    _olderMessages.value = (olderBatch + _olderMessages.value)
+                        .associateBy { it.messageId }
+                        .values
+                        .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    _uiState.update { state ->
+                        val merged = (_olderMessages.value + state.messages)
+                            .associateBy { it.messageId }
+                            .values
+                            .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                        state.copy(
+                            messages = merged,
+                            hasMoreOlderMessages = olderBatch.size >= OLDER_MESSAGES_PAGE_SIZE.toInt()
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(hasMoreOlderMessages = false) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Could not load earlier messages.") }
+            } finally {
+                _uiState.update { it.copy(isLoadingOlderMessages = false) }
+            }
+        }
+    }
+
+    fun unsendMessage(messageId: String) {
+        val convId = _uiState.value.conversationId ?: return
+        val myUid = repository.getCurrentUserId() ?: return
+        val target = _uiState.value.messages.firstOrNull { it.messageId == messageId } ?: return
+        if (target.senderId != myUid || target.isDeleted) return
+
+        viewModelScope.launch {
+            try {
+                repository.unsendMessage(convId, messageId)
+                _olderMessages.update { list ->
+                    list.map { msg ->
+                        if (msg.messageId == messageId) {
+                            msg.copy(content = "Message unsent", mediaUrl = null, isDeleted = true)
+                        } else msg
+                    }
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.map { msg ->
+                            if (msg.messageId == messageId) {
+                                msg.copy(content = "Message unsent", mediaUrl = null, isDeleted = true)
+                            } else msg
+                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Could not unsend message.") }
+            }
+        }
+    }
+
     fun sendSticker(sticker: String) {
         val partnerId = _uiState.value.partnerProfile?.userId ?: return
         if (_uiState.value.isBlocked || _blockedUserIds.value.contains(partnerId)) {
@@ -564,5 +653,6 @@ class ChatViewModel(
         private const val TYPING_TTL_MS = 12_000L
         private const val TYPING_THROTTLE_MS = 3_000L
         private const val TYPING_IDLE_CLEAR_MS = 4_000L
+        private const val OLDER_MESSAGES_PAGE_SIZE = 50L
     }
 }

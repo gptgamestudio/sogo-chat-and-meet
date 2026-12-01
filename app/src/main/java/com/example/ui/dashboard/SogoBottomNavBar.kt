@@ -3,7 +3,6 @@ package com.example.ui.dashboard
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,14 +21,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -39,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,21 +46,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BurgundyDark
-import com.example.ui.theme.BurgundyLight
 import com.example.ui.theme.BurgundyPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.MatteBlackSurface
 import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextWhite
 
 enum class SogoBottomTab(val label: String, val tag: String) {
-    HOME("Home", "bottom_nav_home"),
-    MEMBERS("Members", "bottom_nav_members"),
-    POST("Post", "bottom_nav_post"),
-    ACTIVITIES("Activities", "bottom_nav_activities"),
+    DISCOVER("Discover", "bottom_nav_discover"),
+    LIKES("Likes", "bottom_nav_likes"),
+    MATCHES("Matches", "bottom_nav_matches"),
+    CHAT("Chat", "bottom_nav_chat"),
     PROFILE("Profile", "bottom_nav_profile")
 }
 
@@ -69,7 +65,9 @@ enum class SogoBottomTab(val label: String, val tag: String) {
 fun SogoBottomNavBar(
     selectedTab: SogoBottomTab,
     onSelectTab: (SogoBottomTab) -> Unit,
-    onOpenPostSheet: () -> Unit,
+    likesBadgeCount: Int = 0,
+    matchesBadgeCount: Int = 0,
+    unreadChatCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -88,70 +86,43 @@ fun SogoBottomNavBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomTabItem(
-                label = SogoBottomTab.HOME.label,
-                selectedIcon = Icons.Filled.Home,
-                unselectedIcon = Icons.Outlined.Home,
-                selected = selectedTab == SogoBottomTab.HOME,
-                testTag = SogoBottomTab.HOME.tag,
-                onClick = { onSelectTab(SogoBottomTab.HOME) },
+                label = SogoBottomTab.DISCOVER.label,
+                selectedIcon = Icons.Filled.Explore,
+                unselectedIcon = Icons.Outlined.Explore,
+                selected = selectedTab == SogoBottomTab.DISCOVER,
+                badgeCount = 0,
+                testTag = SogoBottomTab.DISCOVER.tag,
+                onClick = { onSelectTab(SogoBottomTab.DISCOVER) },
                 modifier = Modifier.weight(1f)
             )
             BottomTabItem(
-                label = SogoBottomTab.MEMBERS.label,
-                selectedIcon = Icons.Filled.Group,
-                unselectedIcon = Icons.Outlined.Group,
-                selected = selectedTab == SogoBottomTab.MEMBERS,
-                testTag = SogoBottomTab.MEMBERS.tag,
-                onClick = { onSelectTab(SogoBottomTab.MEMBERS) },
+                label = SogoBottomTab.LIKES.label,
+                selectedIcon = Icons.Filled.Favorite,
+                unselectedIcon = Icons.Outlined.FavoriteBorder,
+                selected = selectedTab == SogoBottomTab.LIKES,
+                badgeCount = likesBadgeCount,
+                testTag = SogoBottomTab.LIKES.tag,
+                onClick = { onSelectTab(SogoBottomTab.LIKES) },
                 modifier = Modifier.weight(1f)
             )
-
-            // Center Raised Crimson '+' Post Creation Trigger
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onOpenPostSheet() }
-                    .testTag(SogoBottomTab.POST.tag),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .offset(y = (-2).dp)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(BurgundyLight, BurgundyPrimary, BurgundyDark))
-                        )
-                        .border(1.5.dp, GoldLight, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "Create Activity Post",
-                        tint = GoldLight,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Text(
-                    text = SogoBottomTab.POST.label,
-                    color = GoldLight,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
             BottomTabItem(
-                label = SogoBottomTab.ACTIVITIES.label,
+                label = SogoBottomTab.MATCHES.label,
                 selectedIcon = Icons.Filled.AutoAwesome,
                 unselectedIcon = Icons.Outlined.AutoAwesome,
-                selected = selectedTab == SogoBottomTab.ACTIVITIES,
-                testTag = SogoBottomTab.ACTIVITIES.tag,
-                onClick = { onSelectTab(SogoBottomTab.ACTIVITIES) },
+                selected = selectedTab == SogoBottomTab.MATCHES,
+                badgeCount = matchesBadgeCount,
+                testTag = SogoBottomTab.MATCHES.tag,
+                onClick = { onSelectTab(SogoBottomTab.MATCHES) },
+                modifier = Modifier.weight(1f)
+            )
+            BottomTabItem(
+                label = SogoBottomTab.CHAT.label,
+                selectedIcon = Icons.Filled.ChatBubble,
+                unselectedIcon = Icons.Outlined.ChatBubbleOutline,
+                selected = selectedTab == SogoBottomTab.CHAT,
+                badgeCount = unreadChatCount,
+                testTag = SogoBottomTab.CHAT.tag,
+                onClick = { onSelectTab(SogoBottomTab.CHAT) },
                 modifier = Modifier.weight(1f)
             )
             BottomTabItem(
@@ -159,6 +130,7 @@ fun SogoBottomNavBar(
                 selectedIcon = Icons.Filled.Person,
                 unselectedIcon = Icons.Outlined.Person,
                 selected = selectedTab == SogoBottomTab.PROFILE,
+                badgeCount = 0,
                 testTag = SogoBottomTab.PROFILE.tag,
                 onClick = { onSelectTab(SogoBottomTab.PROFILE) },
                 modifier = Modifier.weight(1f)
@@ -173,6 +145,7 @@ private fun BottomTabItem(
     selectedIcon: ImageVector,
     unselectedIcon: ImageVector,
     selected: Boolean,
+    badgeCount: Int,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -199,12 +172,29 @@ private fun BottomTabItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = if (selected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = iconColor,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(contentAlignment = Alignment.TopEnd) {
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp)
+            )
+            if (badgeCount > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = BurgundyPrimary,
+                    modifier = Modifier.offset(x = 8.dp, y = (-4).dp)
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        color = GoldLight,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,

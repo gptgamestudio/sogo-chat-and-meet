@@ -39,6 +39,9 @@ data class UserProfile(
     val hideAge: Boolean = false,
     val hideLocation: Boolean = false,
     val role: String = "member",
+    val callPermission: String = "EVERYONE", // "EVERYONE", "FRIENDS_AND_MATCHES", "NONE"
+    val directCallsEnabled: Boolean = true,
+    val datingBioPrompt: String? = null,
     @ServerTimestamp val lastActive: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -76,6 +79,7 @@ data class Conversation(
     val lastMessageSenderId: String? = null,
     val unreadCountByUid: Map<String, Long> = emptyMap(),
     val typingByUid: Map<String, Timestamp?> = emptyMap(),
+    val hiddenByUid: Map<String, Boolean> = emptyMap(),
     @ServerTimestamp val lastMessageTimestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -96,6 +100,9 @@ data class ChatMessage(
     @get:PropertyName("isRead") @field:PropertyName("isRead")
     val isRead: Boolean = false,
     val reactions: Map<String, String> = emptyMap(),
+    @get:PropertyName("isDeleted") @field:PropertyName("isDeleted")
+    val isDeleted: Boolean = false,
+    val deletedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -163,7 +170,7 @@ data class NotificationRecord(
     val senderId: String? = null,
     val title: String = "",
     val body: String = "",
-    val type: String = "CHAT_MESSAGE", // "CHAT_MESSAGE", "PROFILE_VISIT", "PROFILE_LIKE", "FRIEND_REQUEST", "SAY_HI", "SYSTEM"
+    val type: String = "CHAT_MESSAGE", // "CHAT_MESSAGE", "PROFILE_VISIT", "PROFILE_LIKE", "FRIEND_REQUEST", "FRIEND_ACCEPTED", "SAY_HI", "DATING_LIKE", "SUPER_LIKE", "MUTUAL_MATCH", "INCOMING_CALL", "ACTIVITY_REACTION", "ACTIVITY_COMMENT", "SYSTEM"
     val data: String? = null,
     @get:PropertyName("isRead") @field:PropertyName("isRead")
     val isRead: Boolean = false,
@@ -236,6 +243,59 @@ data class ProfileVisitorRecord(
 
 @Keep
 @IgnoreExtraProperties
+data class DatingLikeRecord(
+    @DocumentId val id: String = "",
+    val likeId: String = "",
+    val likerId: String = "",
+    val likedId: String = "",
+    @get:PropertyName("isSuperLike") @field:PropertyName("isSuperLike")
+    val isSuperLike: Boolean = false,
+    val likerName: String? = null,
+    val likerPhotoUrl: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DatingPassRecord(
+    @DocumentId val id: String = "",
+    val passId: String = "",
+    val userId: String = "",
+    val passedId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DatingMatchRecord(
+    @DocumentId val id: String = "",
+    val matchId: String = "",
+    val participantUids: List<String> = emptyList(),
+    val status: String = "MATCHED", // "MATCHED", "UNMATCHED"
+    val initiatorId: String = "",
+    @get:PropertyName("isSuperMatch") @field:PropertyName("isSuperMatch")
+    val isSuperMatch: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NotificationPreferences(
+    @DocumentId val id: String = "",
+    val prefId: String = "notifications",
+    val userId: String = "",
+    val chatMessagesEnabled: Boolean = true,
+    val likesEnabled: Boolean = true,
+    val matchesEnabled: Boolean = true,
+    val callsEnabled: Boolean = true,
+    val friendRequestsEnabled: Boolean = true,
+    val activityAlertsEnabled: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class CallSession(
     @DocumentId val id: String = "",
     val callId: String = "",
@@ -250,6 +310,8 @@ data class CallSession(
     val status: String = "RINGING", // "RINGING", "ANSWERED", "DECLINED", "ENDED"
     val offerSdp: String = "",
     val answerSdp: String? = null,
+    val durationSeconds: Long = 0L,
+    val endedReason: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

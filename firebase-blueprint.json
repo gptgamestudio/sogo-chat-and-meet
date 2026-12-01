@@ -31,6 +31,9 @@
         "hideAge": { "type": "boolean", "description": "Privacy setting to hide age on profile card" },
         "hideLocation": { "type": "boolean", "description": "Privacy setting to hide city/location" },
         "role": { "type": "string", "enum": ["member"], "description": "User role, defaults to member and cannot be escalated" },
+        "callPermission": { "type": "string", "enum": ["EVERYONE", "FRIENDS_AND_MATCHES", "NONE"], "description": "Who may initiate direct audio/video calls" },
+        "directCallsEnabled": { "type": "boolean", "description": "Master toggle for incoming direct calls" },
+        "datingBioPrompt": { "type": "string", "description": "Optional featured dating icebreaker prompt" },
         "lastActive": { "type": "string", "format": "date-time", "description": "Timestamp of last presence heartbeat" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Account profile creation time" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last profile update time" }
@@ -73,6 +76,7 @@
         "lastMessageSenderId": { "type": "string" },
         "unreadCountByUid": { "type": "object" },
         "typingByUid": { "type": "object" },
+        "hiddenByUid": { "type": "object" },
         "lastMessageTimestamp": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -94,9 +98,11 @@
         "mediaUrl": { "type": "string" },
         "isRead": { "type": "boolean" },
         "reactions": { "type": "object" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["messageId", "conversationId", "senderId", "receiverId", "participantUids", "content", "type", "createdAt"]
+      "required": ["messageId", "conversationId", "senderId", "receiverId", "participantUids", "content", "type", "isRead", "createdAt"]
     },
     "UserBlock": {
       "title": "UserBlock",
@@ -166,7 +172,7 @@
         "senderId": { "type": "string" },
         "title": { "type": "string" },
         "body": { "type": "string" },
-        "type": { "type": "string", "enum": ["CHAT_MESSAGE", "PROFILE_VISIT", "PROFILE_LIKE", "FRIEND_REQUEST", "SAY_HI", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["CHAT_MESSAGE", "PROFILE_VISIT", "PROFILE_LIKE", "FRIEND_REQUEST", "FRIEND_ACCEPTED", "SAY_HI", "DATING_LIKE", "SUPER_LIKE", "MUTUAL_MATCH", "INCOMING_CALL", "ACTIVITY_REACTION", "ACTIVITY_COMMENT", "SYSTEM"] },
         "data": { "type": "string" },
         "isRead": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -235,6 +241,61 @@
       },
       "required": ["visitId", "visitorId", "visitedUserId", "visitorName", "visitedAt"]
     },
+    "DatingLike": {
+      "title": "DatingLike",
+      "type": "object",
+      "properties": {
+        "likeId": { "type": "string" },
+        "likerId": { "type": "string" },
+        "likedId": { "type": "string" },
+        "isSuperLike": { "type": "boolean" },
+        "likerName": { "type": "string" },
+        "likerPhotoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["likeId", "likerId", "likedId", "isSuperLike", "createdAt"]
+    },
+    "DatingPass": {
+      "title": "DatingPass",
+      "type": "object",
+      "properties": {
+        "passId": { "type": "string" },
+        "userId": { "type": "string" },
+        "passedId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passId", "userId", "passedId", "createdAt"]
+    },
+    "DatingMatch": {
+      "title": "DatingMatch",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["MATCHED", "UNMATCHED"] },
+        "initiatorId": { "type": "string" },
+        "isSuperMatch": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchId", "participantUids", "status", "initiatorId", "createdAt", "updatedAt"]
+    },
+    "NotificationPreferences": {
+      "title": "NotificationPreferences",
+      "type": "object",
+      "properties": {
+        "prefId": { "type": "string" },
+        "userId": { "type": "string" },
+        "chatMessagesEnabled": { "type": "boolean" },
+        "likesEnabled": { "type": "boolean" },
+        "matchesEnabled": { "type": "boolean" },
+        "callsEnabled": { "type": "boolean" },
+        "friendRequestsEnabled": { "type": "boolean" },
+        "activityAlertsEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["prefId", "userId", "updatedAt"]
+    },
     "CallSession": {
       "title": "CallSession",
       "type": "object",
@@ -251,6 +312,8 @@
         "status": { "type": "string", "enum": ["RINGING", "ANSWERED", "DECLINED", "ENDED"] },
         "offerSdp": { "type": "string" },
         "answerSdp": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "endedReason": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -331,13 +394,26 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["commentId", "postId", "authorId", "authorName", "content", "createdAt"]
+    },
+    "PrivateProfile": {
+      "title": "PrivateProfile",
+      "description": "Owner-only private profile fields such as exact birthday",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "birthday": { "type": "string", "description": "Birthday in YYYY-MM-DD format" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/users/{userId}/private_profile/{docId}": { "schema": { "$ref": "#/entities/PrivateProfile" } },
     "/users/{userId}/activity_reactions/{postId}": { "schema": { "$ref": "#/entities/ActivityReaction" } },
     "/users/{userId}/gallery_photos/{photoId}": { "schema": { "$ref": "#/entities/GalleryPhoto" } },
     "/users/{userId}/fcm_tokens/{tokenId}": { "schema": { "$ref": "#/entities/FcmToken" } },
+    "/users/{userId}/preferences/{prefId}": { "schema": { "$ref": "#/entities/NotificationPreferences" } },
     "/user_presence/{userId}": { "schema": { "$ref": "#/entities/UserPresence" } },
     "/conversations/{conversationId}": { "schema": { "$ref": "#/entities/Conversation" } },
     "/conversations/{conversationId}/messages/{messageId}": { "schema": { "$ref": "#/entities/Message" } },
@@ -353,6 +429,9 @@
     "/user_favorites/{favoriteId}": { "schema": { "$ref": "#/entities/FavoriteRecord" } },
     "/profile_likes/{likeId}": { "schema": { "$ref": "#/entities/ProfileLikeRecord" } },
     "/profile_visits/{visitId}": { "schema": { "$ref": "#/entities/ProfileVisitorRecord" } },
+    "/dating_likes/{likeId}": { "schema": { "$ref": "#/entities/DatingLike" } },
+    "/dating_passes/{passId}": { "schema": { "$ref": "#/entities/DatingPass" } },
+    "/dating_matches/{matchId}": { "schema": { "$ref": "#/entities/DatingMatch" } },
     "/call_sessions/{callId}": { "schema": { "$ref": "#/entities/CallSession" } },
     "/call_sessions/{callId}/candidates/{candidateId}": { "schema": { "$ref": "#/entities/IceCandidate" } },
     "/activity_posts/{postId}": { "schema": { "$ref": "#/entities/ActivityPost" } },

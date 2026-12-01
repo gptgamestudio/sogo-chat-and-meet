@@ -89,6 +89,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.dating.NotificationDeepLinkTarget
 import com.example.data.model.FriendStatus
 import com.example.data.model.UserProfile
 import com.example.ui.auth.requestGoogleIdToken
@@ -124,6 +125,7 @@ fun MainDashboardScreen(
     viewModel: MainDashboardViewModel,
     onSelectMember: (UserProfile) -> Unit,
     onVideoCallMember: (UserProfile) -> Unit = {},
+    onAudioCallMember: (UserProfile) -> Unit = {},
     coroutineScope: CoroutineScope,
     onSignOut: () -> Unit,
     adStatusMessage: String? = null,
@@ -148,10 +150,18 @@ fun MainDashboardScreen(
     var showConversationsInbox by remember { mutableStateOf(false) }
     var showNotificationsInbox by remember { mutableStateOf(false) }
     var pendingBlockMember by remember { mutableStateOf<UserProfile?>(null) }
-    var activeBottomTab by remember { mutableStateOf(SogoBottomTab.HOME) }
+    var activeBottomTab by remember { mutableStateOf(SogoBottomTab.DISCOVER) }
+    var discoverSubMode by remember { mutableStateOf(DiscoverSubMode.SWIPE) }
+    var chatInitialSubTab by remember { mutableIntStateOf(0) }
 
-    if (activeBottomTab != SogoBottomTab.HOME) {
-        BackHandler { activeBottomTab = SogoBottomTab.HOME }
+    if (activeBottomTab != SogoBottomTab.DISCOVER || discoverSubMode != DiscoverSubMode.SWIPE) {
+        BackHandler {
+            if (activeBottomTab != SogoBottomTab.DISCOVER) {
+                activeBottomTab = SogoBottomTab.DISCOVER
+            } else {
+                discoverSubMode = DiscoverSubMode.SWIPE
+            }
+        }
     }
 
     val membersById = remember(uiState.knownUsersById, uiState.members) {
@@ -170,6 +180,23 @@ fun MainDashboardScreen(
         )
     }
 
+    uiState.pendingMatchCelebration?.let { (matchedMember, matchRecord) ->
+        MatchCelebrationDialog(
+            currentUser = uiState.currentUserProfile,
+            matchedUser = matchedMember,
+            matchRecord = matchRecord,
+            onChatNow = {
+                viewModel.dismissMatchCelebration()
+                onSelectMember(matchedMember)
+            },
+            onVideoCallNow = {
+                viewModel.dismissMatchCelebration()
+                onVideoCallMember(matchedMember)
+            },
+            onDismiss = { viewModel.dismissMatchCelebration() }
+        )
+    }
+
     if (showPostCreationSheet) {
         PostCreationSheet(
             currentUserProfile = uiState.currentUserProfile,
@@ -184,7 +211,8 @@ fun MainDashboardScreen(
                     onSuccess = {
                         onCleared()
                         showPostCreationSheet = false
-                        activeBottomTab = SogoBottomTab.ACTIVITIES
+                        activeBottomTab = SogoBottomTab.DISCOVER
+                        discoverSubMode = DiscoverSubMode.ACTIVITIES
                     }
                 )
             }
@@ -200,7 +228,8 @@ fun MainDashboardScreen(
             onSelectPartner = { member ->
                 showConversationsInbox = false
                 onSelectMember(member)
-            }
+            },
+            onHideConversation = { convId -> viewModel.hideConversation(convId) }
         )
     }
 
@@ -214,6 +243,23 @@ fun MainDashboardScreen(
             onSelectPartner = { member ->
                 showNotificationsInbox = false
                 onSelectMember(member)
+            },
+            onRouteNotification = { _, target ->
+                showNotificationsInbox = false
+                when (target) {
+                    NotificationDeepLinkTarget.OpenLikes -> activeBottomTab = SogoBottomTab.LIKES
+                    NotificationDeepLinkTarget.OpenMatches -> activeBottomTab = SogoBottomTab.MATCHES
+                    is NotificationDeepLinkTarget.OpenChatPartner -> {
+                        viewModel.resolvePartnerById(target.partnerUid) { resolved ->
+                            onSelectMember(resolved)
+                        }
+                    }
+                    is NotificationDeepLinkTarget.OpenCall -> {
+                        chatInitialSubTab = 1
+                        activeBottomTab = SogoBottomTab.CHAT
+                    }
+                    NotificationDeepLinkTarget.DismissOnly -> Unit
+                }
             }
         )
     }
@@ -836,10 +882,20 @@ fun MainDashboardScreen(
             )
         },
         bottomBar = {
+            val pendingIncomingLikesCount = uiState.datingLikesReceived.count {
+                !uiState.datingLikesGivenIds.contains(it.likerId)
+            } + uiState.incomingFriendRequests.size
             SogoBottomNavBar(
                 selectedTab = activeBottomTab,
-                onSelectTab = { tab -> activeBottomTab = tab },
-                onOpenPostSheet = { showPostCreationSheet = true }
+                onSelectTab = { tab ->
+                    if (tab == SogoBottomTab.CHAT) {
+                        chatInitialSubTab = 0
+                    }
+                    activeBottomTab = tab
+                },
+                likesBadgeCount = pendingIncomingLikesCount,
+                matchesBadgeCount = uiState.datingMatches.size,
+                unreadChatCount = uiState.unreadMessagesCount
             )
         },
         containerColor = MatteBlackBackground
@@ -1029,9 +1085,23 @@ fun MainDashboardScreen(
                 }
             } else {
                 when (activeBottomTab) {
-                    SogoBottomTab.MEMBERS -> {
-                        MembersDiscoveryTab(
+                    SogoBottomTab.DISCOVER -> {
+                        DiscoverSwipeTab(
                             uiState = uiState,
+                            activeMode = discoverSubMode,
+                            onSelectMode = { discoverSubMode = it },
+                            onOpenPostSheet = { showPostCreationSheet = true },
+                            onSwipeLike = { viewModel.swipeLike(it, isSuperLike = false) },
+                            onSwipeSuperLike = { viewModel.swipeLike(it, isSuperLike = true) },
+                            onSwipePass = { viewModel.swipePass(it.userId) },
+                            onUpdateDeckFilter = { viewModel.updateDatingDeckFilter(it) },
+                            onResetDeckFilter = { viewModel.resetDatingDeckFilter() },
+                            onEditProfile = { showEditProfileDialog = true },
+                            onOpenProfileTab = { activeBottomTab = SogoBottomTab.PROFILE },
+                            onOpenChatTab = {
+                                chatInitialSubTab = 0
+                                activeBottomTab = SogoBottomTab.CHAT
+                            },
                             onUpdateSearchQuery = { viewModel.updateSearchQuery(it) },
                             onSetGenderFilter = { viewModel.setGenderFilter(it) },
                             onSetCountryFilter = { viewModel.setCountryFilter(it) },
@@ -1044,35 +1114,19 @@ fun MainDashboardScreen(
                             onToggleMutualInterestsOnly = { viewModel.toggleMutualInterestsOnly() },
                             onToggleFollowingOnly = { viewModel.toggleFollowingOnly() },
                             onToggleFavoritesOnly = { viewModel.toggleFavoritesOnly() },
-                            onResetFilters = { viewModel.resetMemberFilters() },
-                            onLoadMore = { viewModel.loadMoreMembers() },
+                            onResetMemberFilters = { viewModel.resetMemberFilters() },
+                            onLoadMoreMembers = { viewModel.loadMoreMembers() },
                             onSelectMember = onSelectMember,
                             onVideoCallMember = onVideoCallMember,
+                            onSayHiMember = { viewModel.sendSayHi(it) },
                             onFriendAction = handleFriendAction,
+                            onAcceptFriendRequest = { viewModel.acceptFriendRequest(it) },
+                            onDeclineFriendRequest = { viewModel.removeFriendOrCancel(it) },
                             onToggleFollow = { viewModel.toggleFollow(it) },
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                             onToggleProfileLike = { viewModel.toggleProfileLike(it) },
-                            onSayHi = { viewModel.sendSayHi(it) },
                             onBlockMember = { pendingBlockMember = it },
-                            onRefreshFeed = { viewModel.refreshDashboardFeed(force = true) }
-                        )
-                    }
-
-                    SogoBottomTab.ACTIVITIES -> {
-                        val activePost = uiState.activeCommentsPostId?.let { targetId ->
-                            uiState.activityPosts.firstOrNull { it.resolvedPostId == targetId }
-                        }
-                        ActivityFeed(
-                            currentUserProfile = uiState.currentUserProfile,
-                            posts = uiState.filteredActivityPosts,
-                            selectedCategory = uiState.activityCategoryFilter,
-                            myReactions = uiState.myActivityReactions,
-                            membersById = membersById,
-                            isPosting = uiState.isPostingActivity,
-                            activeCommentsPost = activePost,
-                            activeComments = uiState.activePostComments,
-                            onSelectCategory = { viewModel.setActivityCategoryFilter(it) },
-                            onOpenPostSheet = { showPostCreationSheet = true },
+                            onSelectActivityCategory = { viewModel.setActivityCategoryFilter(it) },
                             onQuickCreatePost = { content, moodEmoji, activityTag, onCleared ->
                                 viewModel.createActivityPost(
                                     content = content,
@@ -1081,8 +1135,8 @@ fun MainDashboardScreen(
                                     onSuccess = onCleared
                                 )
                             },
-                            onToggleLike = { viewModel.toggleActivityLike(it) },
-                            onToggleReaction = { postId, emoji ->
+                            onToggleActivityLike = { viewModel.toggleActivityLike(it) },
+                            onReactActivity = { postId, emoji ->
                                 viewModel.toggleActivityReaction(postId, emoji)
                             },
                             onOpenComments = { viewModel.openCommentsForPost(it) },
@@ -1098,8 +1152,50 @@ fun MainDashboardScreen(
                             onReportPost = { post, reason, details ->
                                 viewModel.reportActivityPost(post, reason, details)
                             },
-                            onChatMember = onSelectMember,
-                            onVideoCallMember = onVideoCallMember
+                            onOpenSafetyGuidelines = { showSafetyGuidelinesDialog = true },
+                            rewardCredits = rewardCredits,
+                            onRefreshFeed = { viewModel.refreshDashboardFeed(force = true) },
+                            onBoostProfile = onBoostProfile,
+                            onWatchRewardedAd = onWatchRewardedAd
+                        )
+                    }
+
+                    SogoBottomTab.LIKES -> {
+                        LikesTabContent(
+                            uiState = uiState,
+                            onLikeBack = { member -> viewModel.swipeLike(member, isSuperLike = false) },
+                            onPassLike = { uid -> viewModel.swipePass(uid) },
+                            onAcceptFriendRequest = { viewModel.acceptFriendRequest(it) },
+                            onDeclineFriendRequest = { viewModel.removeFriendOrCancel(it) },
+                            onSelectMember = onSelectMember
+                        )
+                    }
+
+                    SogoBottomTab.MATCHES -> {
+                        MatchesTabContent(
+                            uiState = uiState,
+                            onSelectMember = onSelectMember,
+                            onStartAudioCall = onAudioCallMember,
+                            onStartVideoCall = onVideoCallMember,
+                            onUnmatch = { matchId, name -> viewModel.unmatchDating(matchId, name) },
+                            onUnfriend = { uid -> viewModel.removeFriendOrCancel(uid) },
+                            onBlockMember = { pendingBlockMember = it }
+                        )
+                    }
+
+                    SogoBottomTab.CHAT -> {
+                        ChatAndCallHistoryTab(
+                            uiState = uiState,
+                            initialSubTab = chatInitialSubTab,
+                            onSelectPartner = onSelectMember,
+                            onHideConversation = { convId -> viewModel.hideConversation(convId) },
+                            onCallBack = { partner, callType ->
+                                if (callType.equals("VIDEO", ignoreCase = true)) {
+                                    onVideoCallMember(partner)
+                                } else {
+                                    onAudioCallMember(partner)
+                                }
+                            }
                         )
                     }
 
@@ -1143,6 +1239,12 @@ fun MainDashboardScreen(
                                     relationshipStatus = relationshipStatus
                                 )
                             },
+                            onUpdateCallPermissions = { permissionMode, directEnabled ->
+                                viewModel.updateCallPermissions(permissionMode, directEnabled)
+                            },
+                            onSaveNotificationPreferences = { prefs ->
+                                viewModel.saveNotificationPreferences(prefs)
+                            },
                             onSelectMember = onSelectMember,
                             onOpenBlockedUsers = { showBlockedUsersDialog = true },
                             onOpenSafetyGuidelines = { showSafetyGuidelinesDialog = true },
@@ -1154,36 +1256,6 @@ fun MainDashboardScreen(
                                 viewModel.setPresence(false)
                                 signOut(credentialManager, coroutineScope, onSignOut)
                             }
-                        )
-                    }
-
-                    SogoBottomTab.HOME,
-                    SogoBottomTab.POST -> {
-                        HomeTabContent(
-                            uiState = uiState,
-                            onEditProfile = { showEditProfileDialog = true },
-                            onOpenMembersTab = { activeBottomTab = SogoBottomTab.MEMBERS },
-                            onOpenActivitiesTab = { activeBottomTab = SogoBottomTab.ACTIVITIES },
-                            onOpenProfileTab = { activeBottomTab = SogoBottomTab.PROFILE },
-                            onOpenConversationsInbox = { showConversationsInbox = true },
-                            onUpdateSearchQuery = { viewModel.updateSearchQuery(it) },
-                            onToggleOnlineOnly = { viewModel.toggleOnlineOnly() },
-                            onToggleOfflineOnly = { viewModel.toggleOfflineOnly() },
-                            onToggleFriendsOnly = { viewModel.toggleFriendsOnly() },
-                            onSelectMember = onSelectMember,
-                            onVideoCallMember = onVideoCallMember,
-                            onSayHiMember = { viewModel.sendSayHi(it) },
-                            onFriendAction = handleFriendAction,
-                            onAcceptFriendRequest = { viewModel.acceptFriendRequest(it) },
-                            onDeclineFriendRequest = { viewModel.removeFriendOrCancel(it) },
-                            onReactActivity = { postId, emoji ->
-                                viewModel.toggleActivityReaction(postId, emoji)
-                            },
-                            onOpenSafetyGuidelines = { showSafetyGuidelinesDialog = true },
-                            rewardCredits = rewardCredits,
-                            onRefreshFeed = { viewModel.refreshDashboardFeed(force = true) },
-                            onBoostProfile = onBoostProfile,
-                            onWatchRewardedAd = onWatchRewardedAd
                         )
                     }
                 }

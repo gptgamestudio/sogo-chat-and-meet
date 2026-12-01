@@ -21,6 +21,17 @@ const storagePort = parseInt(storagePortStr, 10);
 const validJpegBytes = Buffer.from("ffd8ffe000104a46494600010101006000600000ffdb", "hex");
 const oversizedBytes = Buffer.alloc(11 * 1024 * 1024, "a"); // 11MB exceeds 5MB and 10MB limits
 
+function googleContext(uid, extraClaims = {}) {
+  const { firebase: extraFirebase, ...restClaims } = extraClaims;
+  return testEnv.authenticatedContext(uid, {
+    ...restClaims,
+    firebase: {
+      sign_in_provider: "google.com",
+      ...(extraFirebase || {}),
+    },
+  });
+}
+
 before(async () => {
   const storageRules = fs.readFileSync("./storage.rules", "utf8");
   const firestoreRules = fs.readFileSync("./firestore.rules", "utf8");
@@ -72,18 +83,18 @@ test("Profile photos: Unauthenticated upload denied", async () => {
 
 test("Profile photos: Authenticated read allowed", async () => {
   // Seed Alice's avatar via owner upload
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const aliceRef = alice.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`);
   await assertSucceeds(aliceRef.put(validJpegBytes, { contentType: "image/jpeg" }));
 
   // Bob (authenticated member) can read Alice's profile photo
-  const bob = testEnv.authenticatedContext(BOB_UID);
+  const bob = googleContext(BOB_UID);
   const bobReadRef = bob.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`);
   await assertSucceeds(bobReadRef.getDownloadURL());
 });
 
 test("Profile photos: Owner upload allowed for valid JPEG, PNG, WebP within 5 MB", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
 
   // JPEG
   const jpegRef = alice.storage().ref(`profile_photos/${ALICE_UID}/photo.jpg`);
@@ -99,31 +110,31 @@ test("Profile photos: Owner upload allowed for valid JPEG, PNG, WebP within 5 MB
 });
 
 test("Profile photos: Other user upload denied", async () => {
-  const bob = testEnv.authenticatedContext(BOB_UID);
+  const bob = googleContext(BOB_UID);
   // Bob tries to upload to Alice's profile photo path
   const ref = bob.storage().ref(`profile_photos/${ALICE_UID}/hacked.jpg`);
   await assertFails(ref.put(validJpegBytes, { contentType: "image/jpeg" }));
 });
 
 test("Profile photos: Other user deletion denied", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const aliceRef = alice.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`);
   await assertSucceeds(aliceRef.put(validJpegBytes, { contentType: "image/jpeg" }));
 
-  const bob = testEnv.authenticatedContext(BOB_UID);
+  const bob = googleContext(BOB_UID);
   const bobRef = bob.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`);
   await assertFails(bobRef.delete());
 });
 
 test("Profile photos: Owner deletion allowed", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`);
   await assertSucceeds(ref.put(validJpegBytes, { contentType: "image/jpeg" }));
   await assertSucceeds(ref.delete());
 });
 
 test("Profile photos: Invalid MIME type denied", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`profile_photos/${ALICE_UID}/document.pdf`);
   await assertFails(ref.put(Buffer.from("pdf header"), { contentType: "application/pdf" }));
 
@@ -132,7 +143,7 @@ test("Profile photos: Invalid MIME type denied", async () => {
 });
 
 test("Profile photos: Oversized upload denied (> 5MB)", async () => {
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`profile_photos/${ALICE_UID}/huge.jpg`);
   await assertFails(ref.put(oversizedBytes, { contentType: "image/jpeg" }));
 });
@@ -154,8 +165,8 @@ test("Private chat photos: Conversation participant read and upload allowed", as
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
-  const bob = testEnv.authenticatedContext(BOB_UID);
+  const alice = googleContext(ALICE_UID);
+  const bob = googleContext(BOB_UID);
 
   // Participant Alice uploads chat photo
   const aliceRef = alice.storage().ref(`chat_photos/${convId}/photo1.jpg`);
@@ -177,8 +188,8 @@ test("Private chat photos: Nonparticipant read and upload denied", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
-  const charlie = testEnv.authenticatedContext(CHARLIE_UID);
+  const alice = googleContext(ALICE_UID);
+  const charlie = googleContext(CHARLIE_UID);
 
   // Alice uploads
   const aliceRef = alice.storage().ref(`chat_photos/${convId}/photo1.jpg`);
@@ -212,7 +223,7 @@ test("Private chat photos: Invalid MIME type denied", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`chat_photos/${convId}/malware.exe`);
   await assertFails(ref.put(Buffer.from("malware bytes"), { contentType: "application/x-msdownload" }));
 });
@@ -228,7 +239,7 @@ test("Private chat photos: Oversized upload denied (> 5MB)", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`chat_photos/${convId}/huge_photo.jpg`);
   await assertFails(ref.put(oversizedBytes, { contentType: "image/jpeg" }));
 });
@@ -244,7 +255,7 @@ test("Private chat photos: Deletion denied (immutable audit trail)", async () =>
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const aliceRef = alice.storage().ref(`chat_photos/${convId}/photo1.jpg`);
   await assertSucceeds(aliceRef.put(validJpegBytes, { contentType: "image/jpeg" }));
 
@@ -269,8 +280,8 @@ test("Voice messages: Conversation participant read and upload allowed", async (
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
-  const bob = testEnv.authenticatedContext(BOB_UID);
+  const alice = googleContext(ALICE_UID);
+  const bob = googleContext(BOB_UID);
 
   // Participant Alice uploads voice note (audio/m4a)
   const voiceBytes = Buffer.from("fake m4a audio stream data");
@@ -293,8 +304,8 @@ test("Voice messages: Nonparticipant read and upload denied", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
-  const charlie = testEnv.authenticatedContext(CHARLIE_UID);
+  const alice = googleContext(ALICE_UID);
+  const charlie = googleContext(CHARLIE_UID);
 
   // Alice uploads voice note
   const aliceRef = alice.storage().ref(`voice_messages/${convId}/secret_voice.m4a`);
@@ -328,7 +339,7 @@ test("Voice messages: Invalid MIME type denied", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`voice_messages/${convId}/fake_voice.txt`);
   await assertFails(ref.put(Buffer.from("plain text instead of audio"), { contentType: "text/plain" }));
 });
@@ -344,7 +355,7 @@ test("Voice messages: Oversized upload denied (> 10MB)", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`voice_messages/${convId}/huge_recording.m4a`);
   await assertFails(ref.put(oversizedBytes, { contentType: "audio/m4a" }));
 });
@@ -360,7 +371,7 @@ test("Voice messages: Deletion denied (immutable audit trail)", async () => {
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const ref = alice.storage().ref(`voice_messages/${convId}/voice.m4a`);
   await assertSucceeds(ref.put(Buffer.from("audio"), { contentType: "audio/m4a" }));
   await assertFails(ref.delete());
@@ -372,7 +383,7 @@ test("Voice messages: Deletion denied (immutable audit trail)", async () => {
 
 test("Cross-service authorization: Nonexistent conversation does not grant access", async () => {
   const nonexistentConvId = "conv_does_not_exist_999";
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
 
   // Attempting to upload chat photo to nonexistent conversation must fail
   const photoRef = alice.storage().ref(`chat_photos/${nonexistentConvId}/photo.jpg`);
@@ -394,7 +405,7 @@ test("Voice messages: application/octet-stream arbitrary binary upload denied", 
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
+  const alice = googleContext(ALICE_UID);
   const binRef = alice.storage().ref(`voice_messages/${convId}/payload.bin`);
   await assertFails(binRef.put(Buffer.from("arbitrary binary"), { contentType: "application/octet-stream" }));
 });
@@ -410,8 +421,8 @@ test("Block enforcement: blocked users cannot read profile photo or upload chat 
     });
   });
 
-  const alice = testEnv.authenticatedContext(ALICE_UID);
-  const bob = testEnv.authenticatedContext(BOB_UID);
+  const alice = googleContext(ALICE_UID);
+  const bob = googleContext(BOB_UID);
 
   // Alice uploads her avatar before blocking
   const aliceAvatar = alice.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`);
@@ -438,5 +449,20 @@ test("Block enforcement: blocked users cannot read profile photo or upload chat 
 
   const aliceVoice = alice.storage().ref(`voice_messages/${convId}/blocked_voice.m4a`);
   await assertFails(aliceVoice.put(Buffer.from("audio"), { contentType: "audio/m4a" }));
+});
+
+test("Google Provider Enforcement: non-Google and missing provider claims denied for Storage", async () => {
+  const alice = googleContext(ALICE_UID);
+  await assertSucceeds(alice.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`).put(validJpegBytes, { contentType: "image/jpeg" }));
+
+  for (const claims of [
+    { firebase: { sign_in_provider: "anonymous" } },
+    { firebase: { sign_in_provider: "password" } },
+    {},
+  ]) {
+    const nonGoogleAlice = testEnv.authenticatedContext(ALICE_UID, claims);
+    await assertFails(nonGoogleAlice.storage().ref(`profile_photos/${ALICE_UID}/avatar.jpg`).getDownloadURL());
+    await assertFails(nonGoogleAlice.storage().ref(`profile_photos/${ALICE_UID}/spoof.jpg`).put(validJpegBytes, { contentType: "image/jpeg" }));
+  }
 });
 

@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -70,6 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.dating.CallPermissionMode
+import com.example.data.dating.ProfileCompletionCalculator
+import com.example.data.model.NotificationPreferences
 import com.example.data.model.UserProfile
 import com.example.ui.profile.ProfilePhotoSourceDialog
 import com.example.ui.profile.rememberProfilePhotoPickerController
@@ -133,6 +137,8 @@ fun OwnProfileTab(
         hideAge: Boolean,
         hideLocation: Boolean
     ) -> Unit)? = null,
+    onUpdateCallPermissions: (String, Boolean) -> Unit = { _, _ -> },
+    onSaveNotificationPreferences: (NotificationPreferences) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val profile = uiState.currentUserProfile
@@ -169,6 +175,13 @@ fun OwnProfileTab(
     var hideOnlineStatus by remember(profile?.hideOnlineStatus) { mutableStateOf(profile?.hideOnlineStatus ?: false) }
     var hideAge by remember(profile?.hideAge) { mutableStateOf(profile?.hideAge ?: false) }
     var hideLocation by remember(profile?.hideLocation) { mutableStateOf(profile?.hideLocation ?: false) }
+    var callPermissionMode by remember(profile?.callPermission) { mutableStateOf(CallPermissionMode.fromWire(profile?.callPermission)) }
+    var directCallsEnabled by remember(profile?.directCallsEnabled) { mutableStateOf(profile?.directCallsEnabled ?: true) }
+    var notifPrefs by remember(uiState.notificationPreferences) { mutableStateOf(uiState.notificationPreferences) }
+
+    val completionSummary = remember(profile, uiState.myGalleryPhotos.size) {
+        ProfileCompletionCalculator.calculate(profile, uiState.myGalleryPhotos.size)
+    }
 
     val membersById = remember(uiState.knownUsersById, uiState.members) {
         uiState.knownUsersById + uiState.members.associateBy { it.userId }
@@ -284,6 +297,73 @@ fun OwnProfileTab(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // 1b. Profile Completion & Honest Account Trust Status
+        item(key = "own_profile_completion_and_trust") {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
+                border = BorderStroke(1.dp, OutlineGold),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("own_account_trust_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PROFILE COMPLETION",
+                            color = GoldLight,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "${completionSummary.percent}%",
+                            color = if (completionSummary.isComplete) OnlineGreen else GoldLight,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { completionSummary.percent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = if (completionSummary.isComplete) OnlineGreen else GoldAccent,
+                        trackColor = MatteBlackSurfaceVariant
+                    )
+                    if (completionSummary.missingItems.isNotEmpty()) {
+                        Text(
+                            text = "Complete next: ${completionSummary.missingItems.take(3).joinToString(", ")}",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        Text(
+                            text = "Your profile looks great and is ready for global discovery.",
+                            color = OnlineGreen,
+                            fontSize = 11.sp
+                        )
+                    }
+                    HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.5f))
+                    Text(
+                        text = "GOOGLE ACCOUNT TRUST STATUS",
+                        color = GoldAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Google Sign-In active for account security. Photo or government ID checks are not implemented.",
+                        color = TextMuted,
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
@@ -537,6 +617,79 @@ fun OwnProfileTab(
                         colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
                     ) {
                         Text("Save Preferences & Privacy", color = GoldLight, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // 4b. Call Privacy & Notification Preferences
+        item(key = "own_call_and_notification_settings") {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
+                border = BorderStroke(1.dp, OutlineSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("own_call_notification_settings_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("CALL PRIVACY & NOTIFICATIONS", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    PrivacyToggleRow("Allow direct audio & video calls", directCallsEnabled) {
+                        directCallsEnabled = it
+                    }
+                    Text("Who can call me:", color = TextMuted, fontSize = 11.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CallPermissionMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = callPermissionMode == mode,
+                                onClick = { callPermissionMode = mode },
+                                label = { Text(mode.label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight)
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { onUpdateCallPermissions(callPermissionMode.wireValue, directCallsEnabled) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("save_call_permissions_button"),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
+                    ) {
+                        Text("Save Call Privacy", color = GoldLight, fontWeight = FontWeight.Bold)
+                    }
+
+                    HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.4f))
+                    Text("IN-APP NOTIFICATION ALERTS", color = GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    PrivacyToggleRow("New private chat messages & waves", notifPrefs.chatMessagesEnabled) {
+                        notifPrefs = notifPrefs.copy(chatMessagesEnabled = it)
+                    }
+                    PrivacyToggleRow("Dating likes & profile likes", notifPrefs.likesEnabled) {
+                        notifPrefs = notifPrefs.copy(likesEnabled = it)
+                    }
+                    PrivacyToggleRow("Mutual match alerts", notifPrefs.matchesEnabled) {
+                        notifPrefs = notifPrefs.copy(matchesEnabled = it)
+                    }
+                    PrivacyToggleRow("Incoming call alerts", notifPrefs.callsEnabled) {
+                        notifPrefs = notifPrefs.copy(callsEnabled = it)
+                    }
+                    PrivacyToggleRow("Friend requests & acceptances", notifPrefs.friendRequestsEnabled) {
+                        notifPrefs = notifPrefs.copy(friendRequestsEnabled = it)
+                    }
+                    PrivacyToggleRow("Activity reactions & comments", notifPrefs.activityAlertsEnabled) {
+                        notifPrefs = notifPrefs.copy(activityAlertsEnabled = it)
+                    }
+                    OutlinedButton(
+                        onClick = { onSaveNotificationPreferences(notifPrefs) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("save_notification_preferences_button"),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, OutlineGold)
+                    ) {
+                        Text("Save Notification Settings", color = GoldLight, fontWeight = FontWeight.Bold)
                     }
                 }
             }

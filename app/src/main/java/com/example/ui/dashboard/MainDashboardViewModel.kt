@@ -3,14 +3,22 @@ package com.example.ui.dashboard
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.dating.DatingDeckCandidate
+import com.example.data.dating.DatingDeckFilter
+import com.example.data.dating.DatingDiscoveryEngine
+import com.example.data.dating.NotificationRouter
 import com.example.data.matching.MatchRecommender
 import com.example.data.matching.RecommendedMember
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
+import com.example.data.model.CallSession
 import com.example.data.model.Conversation
+import com.example.data.model.DatingLikeRecord
+import com.example.data.model.DatingMatchRecord
 import com.example.data.model.FriendRequest
 import com.example.data.model.FriendStatus
 import com.example.data.model.GalleryPhoto
+import com.example.data.model.NotificationPreferences
 import com.example.data.model.NotificationRecord
 import com.example.data.model.ProfileLikeRecord
 import com.example.data.model.ProfileVisitorRecord
@@ -104,7 +112,15 @@ data class DashboardUiState(
     val isOwnerCandidate: Boolean = false,
     val knownUsersById: Map<String, UserProfile> = emptyMap(),
     val isRefreshingFeed: Boolean = false,
-    val isBoostingProfile: Boolean = false
+    val isBoostingProfile: Boolean = false,
+    val datingDeck: List<DatingDeckCandidate> = emptyList(),
+    val datingDeckFilter: DatingDeckFilter = DatingDeckFilter(),
+    val datingLikesGivenIds: Set<String> = emptySet(),
+    val datingLikesReceived: List<DatingLikeRecord> = emptyList(),
+    val datingMatches: List<DatingMatchRecord> = emptyList(),
+    val pendingMatchCelebration: Pair<UserProfile, DatingMatchRecord>? = null,
+    val callHistory: List<CallSession> = emptyList(),
+    val notificationPreferences: NotificationPreferences = NotificationPreferences()
 )
 
 private data class FilteredMembersSnapshot(
@@ -174,6 +190,17 @@ private data class ActivityFeedSnapshot(
     val preferences: DashboardPreferences
 )
 
+private data class DatingSnapshot(
+    val deckFilter: DatingDeckFilter,
+    val likesGivenIds: Set<String>,
+    val likesReceived: List<DatingLikeRecord>,
+    val passIds: Set<String>,
+    val matches: List<DatingMatchRecord>,
+    val pendingCelebration: Pair<UserProfile, DatingMatchRecord>?,
+    val callHistory: List<CallSession>,
+    val notificationPreferences: NotificationPreferences
+)
+
 class MainDashboardViewModel(
     application: Application,
     private val repository: SogoDataSource
@@ -223,6 +250,15 @@ class MainDashboardViewModel(
     private val _extraPartnerProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
     private val _isRefreshingFeed = MutableStateFlow(false)
     private val _isBoostingProfile = MutableStateFlow(false)
+
+    private val _datingDeckFilter = MutableStateFlow(DatingDeckFilter())
+    private val _datingLikesGiven = MutableStateFlow<List<DatingLikeRecord>>(emptyList())
+    private val _datingLikesReceived = MutableStateFlow<List<DatingLikeRecord>>(emptyList())
+    private val _datingPassIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _datingMatches = MutableStateFlow<List<DatingMatchRecord>>(emptyList())
+    private val _pendingMatchCelebration = MutableStateFlow<Pair<UserProfile, DatingMatchRecord>?>(null)
+    private val _rawCallHistory = MutableStateFlow<List<CallSession>>(emptyList())
+    private val _notificationPreferences = MutableStateFlow(NotificationPreferences())
 
     private val _blockedPairIds = combine(_blockedUserIds, _myBlockedUserIds) { allBlocked, myBlocked ->
         allBlocked to myBlocked
@@ -395,8 +431,9 @@ class MainDashboardViewModel(
         _inboxSocialFlow,
         _blockedUserIds,
         _myGalleryPhotos,
-        _socialConnectionsFlow
-    ) { inboxTriple, blocked, gallery, connections ->
+        _socialConnectionsFlow,
+        _notificationPreferences
+    ) { inboxTriple, blocked, gallery, connections, notifPrefs ->
         val conversations = inboxTriple.first
         val notifications = inboxTriple.second
         val extraPartners = inboxTriple.third
@@ -404,7 +441,10 @@ class MainDashboardViewModel(
         val unblockedConversations = conversations
             .filter { conv ->
                 val partnerId = conv.participantUids.firstOrNull { it != uid }
-                partnerId == null || !blocked.contains(partnerId)
+                val notBlocked = partnerId == null || !blocked.contains(partnerId)
+                val unreadForMe = uid?.let { conv.unreadCountByUid[it] ?: 0L } ?: 0L
+                val isHiddenForMe = uid != null && conv.hiddenByUid[uid] == true && unreadForMe == 0L
+                notBlocked && !isHiddenForMe
             }
             .sortedByDescending { it.lastMessageTimestamp?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
 
@@ -421,7 +461,8 @@ class MainDashboardViewModel(
         val visitors = (connections[4] as List<ProfileVisitorRecord>)
             .filter { !blocked.contains(it.visitorId) }
         val visibleNotifs = notifications.filter { notif ->
-            notif.senderId == null || !blocked.contains(notif.senderId)
+            val notBlocked = notif.senderId == null || !blocked.contains(notif.senderId)
+            notBlocked && NotificationRouter.isTypeEnabled(notif.type, notifPrefs)
         }
 
         SocialGraphSnapshot(
@@ -538,11 +579,55 @@ class MainDashboardViewModel(
         )
     }
 
+    private val _datingCoreFlow = combine(
+        _datingDeckFilter,
+        _datingLikesGiven,
+        _datingLikesReceived,
+        _datingPassIds,
+        _datingMatches
+    ) { deckFilter, likesGiven, likesReceived, passIds, matches ->
+        listOf(deckFilter, likesGiven, likesReceived, passIds, matches)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private val _datingSnapshot = combine(
+        _datingCoreFlow,
+        _pendingMatchCelebration,
+        _rawCallHistory,
+        _notificationPreferences,
+        _blockedUserIds
+    ) { core, celebration, calls, notifPrefs, blocked ->
+        val uid = repository.getCurrentUserId()
+        val likesGiven = core[1] as List<DatingLikeRecord>
+        val likesReceived = (core[2] as List<DatingLikeRecord>).filter { !blocked.contains(it.likerId) }
+        val passIds = core[3] as Set<String>
+        val matches = (core[4] as List<DatingMatchRecord>).filter { match ->
+            val partnerId = match.participantUids.firstOrNull { it != uid }
+            partnerId == null || !blocked.contains(partnerId)
+        }
+        val filteredCalls = calls.filter { call ->
+            val partnerId = call.participantUids.firstOrNull { it != uid }
+            partnerId == null || !blocked.contains(partnerId)
+        }.sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+
+        DatingSnapshot(
+            deckFilter = core[0] as DatingDeckFilter,
+            likesGivenIds = likesGiven.map { it.likedId }.toSet(),
+            likesReceived = likesReceived,
+            passIds = passIds,
+            matches = matches,
+            pendingCelebration = celebration?.takeUnless { blocked.contains(it.first.userId) },
+            callHistory = filteredCalls,
+            notificationPreferences = notifPrefs
+        )
+    }
+
     private val _filterAndActivitySnapshot = combine(
         _filter,
-        _activityFeedSnapshot
-    ) { filter, activitySnapshot ->
-        filter to activitySnapshot
+        _activityFeedSnapshot,
+        _datingSnapshot
+    ) { filter, activitySnapshot, datingSnapshot ->
+        Triple(filter, activitySnapshot, datingSnapshot)
     }
 
     val uiState: StateFlow<DashboardUiState> = combine(
@@ -551,9 +636,23 @@ class MainDashboardViewModel(
         _filterAndActivitySnapshot,
         _socialGraphSnapshot,
         _statusFlags
-    ) { profile, membersData, filterAndActivity, social, status ->
-        val filter = filterAndActivity.first
-        val activitySnapshot = filterAndActivity.second
+    ) { profile, membersData, filterActivityDating, social, status ->
+        val filter = filterActivityDating.first
+        val activitySnapshot = filterActivityDating.second
+        val dating = filterActivityDating.third
+        val currentUid = repository.getCurrentUserId() ?: profile?.userId
+        val matchedPartnerIds = dating.matches.mapNotNull { m ->
+            m.participantUids.firstOrNull { it != currentUid }
+        }.toSet()
+        val deck = DatingDiscoveryEngine.buildDeck(
+            currentUser = profile,
+            allMembers = membersData.members,
+            blockedUserIds = membersData.blockedUserIds,
+            alreadyLikedIds = dating.likesGivenIds + matchedPartnerIds,
+            alreadyPassedIds = dating.passIds,
+            filter = dating.deckFilter,
+            nowMs = System.currentTimeMillis()
+        )
         DashboardUiState(
             currentUserProfile = profile,
             members = membersData.members,
@@ -604,7 +703,15 @@ class MainDashboardViewModel(
             isOwnerCandidate = status.isOwnerCandidate,
             knownUsersById = social.extraPartnerProfiles + membersData.members.associateBy { it.userId },
             isRefreshingFeed = status.isRefreshingFeed,
-            isBoostingProfile = status.isBoostingProfile
+            isBoostingProfile = status.isBoostingProfile,
+            datingDeck = deck,
+            datingDeckFilter = dating.deckFilter,
+            datingLikesGivenIds = dating.likesGivenIds,
+            datingLikesReceived = dating.likesReceived,
+            datingMatches = dating.matches,
+            pendingMatchCelebration = dating.pendingCelebration,
+            callHistory = dating.callHistory,
+            notificationPreferences = dating.notificationPreferences
         )
     }.stateIn(
         scope = viewModelScope,
@@ -629,6 +736,12 @@ class MainDashboardViewModel(
     private var visitorsJob: Job? = null
     private var myGalleryJob: Job? = null
     private var activeCommentsJob: Job? = null
+    private var datingLikesGivenJob: Job? = null
+    private var datingLikesReceivedJob: Job? = null
+    private var datingPassIdsJob: Job? = null
+    private var datingMatchesJob: Job? = null
+    private var callHistoryJob: Job? = null
+    private var notificationPrefsJob: Job? = null
 
     init {
         val uid = repository.getCurrentUserId()
@@ -863,6 +976,89 @@ class MainDashboardViewModel(
         myGalleryJob = viewModelScope.launch {
             try {
                 repository.observeGalleryPhotos(uid).collect { photos -> _myGalleryPhotos.value = photos }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        datingLikesGivenJob?.cancel()
+        datingLikesGivenJob = viewModelScope.launch {
+            try {
+                repository.observeDatingLikesGiven().collect { list -> _datingLikesGiven.value = list }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        datingLikesReceivedJob?.cancel()
+        datingLikesReceivedJob = viewModelScope.launch {
+            try {
+                repository.observeDatingLikesReceived().collect { list ->
+                    _datingLikesReceived.value = list
+                    prefetchMissingPartnerProfiles(list.map { it.likerId })
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        datingPassIdsJob?.cancel()
+        datingPassIdsJob = viewModelScope.launch {
+            try {
+                repository.observeDatingPassIds().collect { ids -> _datingPassIds.value = ids }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        datingMatchesJob?.cancel()
+        datingMatchesJob = viewModelScope.launch {
+            try {
+                repository.observeDatingMatches().collect { list ->
+                    _datingMatches.value = list
+                    val partnerIds = list.mapNotNull { it.participantUids.firstOrNull { id -> id != uid } }
+                    prefetchMissingPartnerProfiles(partnerIds)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        callHistoryJob?.cancel()
+        callHistoryJob = viewModelScope.launch {
+            try {
+                repository.observeCallSessions().collect { list ->
+                    _rawCallHistory.value = list
+                    val partnerIds = list.mapNotNull { it.participantUids.firstOrNull { id -> id != uid } }
+                    prefetchMissingPartnerProfiles(partnerIds)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        notificationPrefsJob?.cancel()
+        notificationPrefsJob = viewModelScope.launch {
+            try {
+                repository.observeNotificationPreferences().collect { prefs ->
+                    _notificationPreferences.value = prefs
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun prefetchMissingPartnerProfiles(ids: List<String>) {
+        val knownIds = _rawMembers.value.map { it.userId }.toSet() + _extraPartnerProfiles.value.keys
+        val missing = ids.distinct().filter { it.isNotBlank() && !knownIds.contains(it) }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val fetched = repository.fetchUsersByIds(missing.take(30))
+                if (fetched.isNotEmpty()) {
+                    _extraPartnerProfiles.value = _extraPartnerProfiles.value + fetched.associateBy { it.userId }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {}
@@ -1451,6 +1647,9 @@ class MainDashboardViewModel(
                 repository.blockUser(targetUid)
                 _blockedUserIds.value = _blockedUserIds.value + targetUid
                 _myBlockedUserIds.value = _myBlockedUserIds.value + targetUid
+                if (_pendingMatchCelebration.value?.first?.userId == targetUid) {
+                    _pendingMatchCelebration.value = null
+                }
                 val label = displayName?.takeIf { it.isNotBlank() } ?: "Member"
                 _blockStatusMessage.value = "$label was blocked and removed from discovery and chat."
                 onCompleted()
@@ -1621,6 +1820,161 @@ class MainDashboardViewModel(
                 _errorMessage.value = e.message ?: "Failed to delete account. Your existing profile was preserved."
             } finally {
                 _isDeletingAccount.value = false
+            }
+        }
+    }
+
+    fun updateDatingDeckFilter(filter: DatingDeckFilter) {
+        _datingDeckFilter.value = filter
+    }
+
+    fun resetDatingDeckFilter() {
+        _datingDeckFilter.value = DatingDeckFilter()
+    }
+
+    fun swipeLike(targetMember: UserProfile, isSuperLike: Boolean = false) {
+        val targetUid = targetMember.userId
+        val myUid = repository.getCurrentUserId()
+        if (targetUid.isBlank() || targetUid == myUid) return
+        if (_datingLikesGiven.value.any { it.likedId == targetUid }) return
+
+        val optimisticLike = DatingLikeRecord(
+            likeId = "optimistic_$targetUid",
+            likerId = myUid.orEmpty(),
+            likedId = targetUid,
+            isSuperLike = isSuperLike
+        )
+        _datingLikesGiven.value = _datingLikesGiven.value + optimisticLike
+
+        viewModelScope.launch {
+            try {
+                val createdMatch = repository.swipeLikeUser(
+                    targetMember = targetMember,
+                    myProfile = _currentUserProfile.value,
+                    isSuperLike = isSuperLike
+                )
+                if (createdMatch != null) {
+                    _pendingMatchCelebration.value = targetMember to createdMatch
+                    _actionStatusMessage.value = "💘 It's a mutual match with ${targetMember.displayName}!"
+                } else {
+                    _actionStatusMessage.value = if (isSuperLike) {
+                        "⭐ Super Like sent to ${targetMember.displayName}!"
+                    } else {
+                        "💖 Like sent to ${targetMember.displayName}!"
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _datingLikesGiven.value = _datingLikesGiven.value.filterNot { it.likedId == targetUid }
+                _errorMessage.value = e.message ?: "Could not send like right now."
+            }
+        }
+    }
+
+    fun swipePass(targetUid: String) {
+        val myUid = repository.getCurrentUserId()
+        if (targetUid.isBlank() || targetUid == myUid) return
+        if (_datingPassIds.value.contains(targetUid)) return
+        _datingPassIds.value = _datingPassIds.value + targetUid
+        viewModelScope.launch {
+            try {
+                repository.passDatingUser(targetUid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _datingPassIds.value = _datingPassIds.value - targetUid
+                _errorMessage.value = e.message ?: "Could not save pass."
+            }
+        }
+    }
+
+    fun dismissMatchCelebration() {
+        _pendingMatchCelebration.value = null
+    }
+
+    fun unmatchDating(matchId: String, partnerName: String? = null) {
+        if (matchId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.unmatchDatingUser(matchId)
+                val label = partnerName?.takeIf { it.isNotBlank() } ?: "Member"
+                _actionStatusMessage.value = "Unmatched from $label."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not unmatch right now."
+            }
+        }
+    }
+
+    fun updateCallPermissions(callPermission: String, directCallsEnabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                repository.updateCallPermissionSettings(callPermission, directCallsEnabled)
+                _currentUserProfile.value = _currentUserProfile.value?.copy(
+                    callPermission = callPermission,
+                    directCallsEnabled = directCallsEnabled
+                )
+                _actionStatusMessage.value = "Call privacy settings updated."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not update call permissions."
+            }
+        }
+    }
+
+    fun saveNotificationPreferences(preferences: NotificationPreferences) {
+        val uid = repository.getCurrentUserId() ?: return
+        _notificationPreferences.value = preferences.copy(userId = uid)
+        viewModelScope.launch {
+            try {
+                repository.saveNotificationPreferences(preferences.copy(userId = uid))
+                _actionStatusMessage.value = "Notification preferences saved."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not save notification preferences."
+            }
+        }
+    }
+
+    fun hideConversation(conversationId: String) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.hideConversationForMe(conversationId)
+                _actionStatusMessage.value = "Conversation archived from inbox."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not archive conversation."
+            }
+        }
+    }
+
+    fun resolvePartnerById(partnerId: String, onResolved: (UserProfile) -> Unit) {
+        if (partnerId.isBlank()) return
+        val cached = _rawMembers.value.firstOrNull { it.userId == partnerId }
+            ?: _extraPartnerProfiles.value[partnerId]
+        if (cached != null) {
+            onResolved(cached)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val fetched = repository.fetchUsersByIds(listOf(partnerId)).firstOrNull()
+                if (fetched != null) {
+                    _extraPartnerProfiles.value = _extraPartnerProfiles.value + (fetched.userId to fetched)
+                    onResolved(fetched)
+                } else {
+                    _errorMessage.value = "Member profile is no longer available."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not load member profile."
             }
         }
     }

@@ -9,7 +9,12 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.dating.CallEligibilityResult
+import com.example.data.dating.CallPermissionEvaluator
+import com.example.data.dating.CallRateLimiter
+import com.example.data.dating.RateLimitDecision
 import com.example.data.model.CallSession
+import com.example.data.model.FriendStatus
 import com.example.data.model.UserProfile
 import com.example.data.repository.SogoDataSource
 import com.example.data.repository.SogoRepository
@@ -93,7 +98,8 @@ class CallViewModel(
     private val incomingRingTimeoutMs: Long = INCOMING_RING_TIMEOUT_MS,
     private val connectingTimeoutMs: Long = CONNECTING_TIMEOUT_MS,
     private val iceReconnectTimeoutMs: Long = ICE_RECONNECT_TIMEOUT_MS,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val callRateLimiter: CallRateLimiter = CallRateLimiter()
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(application, SogoRepository(application))
@@ -228,6 +234,7 @@ class CallViewModel(
                 !isAnswerApplied
             ) {
                 isAnswerApplied = true
+                callRateLimiter.clearCallee(match.calleeId)
                 ringTimeoutJob?.cancel()
                 ringTimeoutJob = null
                 applyRemoteAnswer(match)
@@ -359,7 +366,9 @@ class CallViewModel(
     fun startOutgoingCall(
         callee: UserProfile,
         callerProfile: UserProfile?,
-        callType: String
+        callType: String,
+        callerFriendStatus: FriendStatus = FriendStatus.NONE,
+        isMatched: Boolean = false
     ) {
         val myUid = try {
             repository.requireUserId()
@@ -368,8 +377,15 @@ class CallViewModel(
             return
         }
         if (callee.userId == myUid) return
-        if (blockedUserIds.contains(callee.userId)) {
-            _uiState.update { it.copy(errorMessage = "Calls are restricted with a blocked user.") }
+        val eligibility = CallPermissionEvaluator.evaluate(
+            callerUid = myUid,
+            callee = callee,
+            isBlocked = blockedUserIds.contains(callee.userId),
+            friendStatus = callerFriendStatus,
+            isMatched = isMatched
+        )
+        if (eligibility is CallEligibilityResult.Denied) {
+            _uiState.update { it.copy(errorMessage = eligibility.reason) }
             return
         }
 
@@ -382,6 +398,17 @@ class CallViewModel(
                 it.copy(errorMessage = "A call is already active. End the current call first.")
             }
             return
+        }
+
+        when (val limit = callRateLimiter.checkAndRecordAttempt(callee.userId)) {
+            is RateLimitDecision.Blocked -> {
+                isStartingCall.set(false)
+                _uiState.update {
+                    it.copy(errorMessage = "Please wait ${limit.remainingSeconds}s before calling ${callee.displayName} again.")
+                }
+                return
+            }
+            RateLimitDecision.Allowed -> Unit
         }
 
         endedResetJob?.cancel()
@@ -438,7 +465,9 @@ class CallViewModel(
                 // Caller may have cancelled while offer/doc creation was in flight
                 if (_uiState.value.phase == CallPhase.IDLE || _uiState.value.phase == CallPhase.ENDED) {
                     withContext(ioDispatcher) {
-                        runCatching { repository.updateCallStatus(createdCallId, "ENDED") }
+                        runCatching {
+                            repository.finishCallSession(createdCallId, "ENDED", 0L, "CANCELLED")
+                        }
                     }
                     releaseWebRtcResources()
                     return@launch
@@ -531,8 +560,11 @@ class CallViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to answer incoming call", e)
+                val duration = _uiState.value.durationSeconds.toLong()
                 withContext(ioDispatcher) {
-                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                    runCatching {
+                        repository.finishCallSession(callId, "ENDED", duration, "CONNECTION_FAILED")
+                    }
                 }
                 teardownWebRtcAndReset(
                     errorNotice = e.message ?: "Could not connect the call."
@@ -543,21 +575,38 @@ class CallViewModel(
 
     fun declineIncomingCall(errorNotice: String? = null) {
         val callId = _uiState.value.callSession?.callId ?: activeCallId ?: return
+        val duration = _uiState.value.durationSeconds.toLong()
         dismissedCallIds.add(callId)
         IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
         viewModelScope.launch(ioDispatcher) {
-            runCatching { repository.updateCallStatus(callId, "DECLINED") }
+            runCatching {
+                repository.finishCallSession(
+                    callId = callId,
+                    status = "DECLINED",
+                    durationSeconds = duration,
+                    endedReason = if (errorNotice != null) "PERMISSION_DENIED" else "DECLINED"
+                )
+            }
         }
         teardownWebRtcAndReset(errorNotice = errorNotice)
     }
 
     fun endCurrentCall() {
         val callId = activeCallId ?: _uiState.value.callSession?.callId
+        val duration = _uiState.value.durationSeconds.toLong()
+        val reason = if (duration > 0L) "COMPLETED" else "CANCELLED"
         if (callId != null) {
             dismissedCallIds.add(callId)
             IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
             viewModelScope.launch(ioDispatcher) {
-                runCatching { repository.updateCallStatus(callId, "ENDED") }
+                runCatching {
+                    repository.finishCallSession(
+                        callId = callId,
+                        status = "ENDED",
+                        durationSeconds = duration,
+                        endedReason = reason
+                    )
+                }
             }
         }
         teardownWebRtcAndShowEnded(statusText = "Call Ended")
@@ -618,7 +667,9 @@ class CallViewModel(
                     errorNotice = "No answer from ${peerName.ifBlank { "member" }}."
                 )
                 viewModelScope.launch(ioDispatcher) {
-                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                    runCatching {
+                        repository.finishCallSession(callId, "ENDED", 0L, "NO_ANSWER")
+                    }
                 }
             }
         }
@@ -636,7 +687,9 @@ class CallViewModel(
                     errorNotice = "Missed incoming call."
                 )
                 viewModelScope.launch(ioDispatcher) {
-                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                    runCatching {
+                        repository.finishCallSession(callId, "ENDED", 0L, "MISSED")
+                    }
                 }
             }
         }
@@ -647,13 +700,16 @@ class CallViewModel(
         connectingTimeoutJob = viewModelScope.launch {
             delay(connectingTimeoutMs)
             if (activeCallId == callId && _uiState.value.phase == CallPhase.CONNECTING) {
+                val duration = _uiState.value.durationSeconds.toLong()
                 dismissedCallIds.add(callId)
                 teardownWebRtcAndShowEnded(
                     statusText = "Connection Failed",
                     errorNotice = "Call connection timed out. Please check your network or TURN relay settings."
                 )
                 viewModelScope.launch(ioDispatcher) {
-                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                    runCatching {
+                        repository.finishCallSession(callId, "ENDED", duration, "CONNECT_TIMEOUT")
+                    }
                 }
             }
         }
@@ -880,13 +936,16 @@ class CallViewModel(
             delay(iceReconnectTimeoutMs)
             val currentPhase = _uiState.value.phase
             if (activeCallId == callId && currentPhase != CallPhase.IDLE && currentPhase != CallPhase.ENDED) {
+                val duration = _uiState.value.durationSeconds.toLong()
                 dismissedCallIds.add(callId)
                 teardownWebRtcAndShowEnded(
                     statusText = "Call Ended",
                     errorNotice = errorNotice
                 )
                 viewModelScope.launch(ioDispatcher) {
-                    runCatching { repository.updateCallStatus(callId, "ENDED") }
+                    runCatching {
+                        repository.finishCallSession(callId, "ENDED", duration, "NETWORK_LOST")
+                    }
                 }
             }
         }
@@ -1246,11 +1305,14 @@ class CallViewModel(
 
     override fun onCleared() {
         val remainingId = activeCallId
+        val duration = _uiState.value.durationSeconds.toLong()
         if (remainingId != null) {
             IncomingCallNotificationHelper.cancelCallNotification(getApplication(), remainingId)
             runCatching {
                 kotlinx.coroutines.runBlocking(ioDispatcher) {
-                    runCatching { repository.updateCallStatus(remainingId, "ENDED") }
+                    runCatching {
+                        repository.finishCallSession(remainingId, "ENDED", duration, "APP_CLOSED")
+                    }
                 }
             }
         }
