@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,22 +67,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.BuildConfig
+import com.example.R
 import com.example.data.dating.CallPermissionMode
 import com.example.data.dating.ProfileCompletionCalculator
 import com.example.data.model.NotificationPreferences
 import com.example.data.model.UserProfile
 import com.example.ui.profile.ProfilePhotoSourceDialog
 import com.example.ui.profile.rememberProfilePhotoPickerController
+import com.example.update.AppUpdateCheckState
+import com.example.update.AppUpdateParser
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyDark
 import com.example.ui.theme.BurgundyPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
+import com.example.ui.theme.MatteBlackBackground
 import com.example.ui.theme.MatteBlackCard
 import com.example.ui.theme.MatteBlackSurface
 import com.example.ui.theme.MatteBlackSurfaceVariant
@@ -139,6 +146,9 @@ fun OwnProfileTab(
     ) -> Unit)? = null,
     onUpdateCallPermissions: (String, Boolean) -> Unit = { _, _ -> },
     onSaveNotificationPreferences: (NotificationPreferences) -> Unit = {},
+    appUpdateState: AppUpdateCheckState = AppUpdateCheckState.Idle,
+    onCheckForUpdate: () -> Unit = {},
+    onDownloadAppUpdate: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val profile = uiState.currentUserProfile
@@ -771,6 +781,83 @@ fun OwnProfileTab(
                         Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = GoldLight)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Watch Ad (+1 ⭐) • Credits: $rewardCredits", color = GoldLight)
+                    }
+
+                    val isCheckingUpdate = appUpdateState is AppUpdateCheckState.Checking
+                    val updateStatusText = when (appUpdateState) {
+                        is AppUpdateCheckState.Checking -> stringResource(R.string.app_update_checking)
+                        is AppUpdateCheckState.UpdateAvailable -> {
+                            val sz = AppUpdateParser.formatApkSize(appUpdateState.info.apkSizeBytes)
+                            if (sz.isNotBlank()) {
+                                "Update v${appUpdateState.info.versionName} ($sz) ready"
+                            } else {
+                                "Update v${appUpdateState.info.versionName} ready"
+                            }
+                        }
+                        is AppUpdateCheckState.UpToDate ->
+                            "${stringResource(R.string.app_update_up_to_date)} (v${appUpdateState.currentVersionName})"
+                        is AppUpdateCheckState.Error -> appUpdateState.message
+                        AppUpdateCheckState.Idle ->
+                            "Installed: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})"
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MatteBlackSurfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, OutlineSubtle)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = updateStatusText,
+                                color = if (appUpdateState is AppUpdateCheckState.UpdateAvailable) GoldLight else TextMuted,
+                                fontSize = 11.sp
+                            )
+                            if (appUpdateState is AppUpdateCheckState.UpdateAvailable) {
+                                Button(
+                                    onClick = { onDownloadAppUpdate(appUpdateState.info.apkUrl) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("profile_download_update_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = GoldAccent,
+                                        contentColor = MatteBlackBackground
+                                    )
+                                ) {
+                                    Icon(imageVector = Icons.Default.SystemUpdate, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${stringResource(R.string.app_update_download_cta)} (v${appUpdateState.info.versionName})",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onCheckForUpdate,
+                                    enabled = !isCheckingUpdate,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("profile_check_update_button"),
+                                    border = BorderStroke(1.dp, OutlineGold)
+                                ) {
+                                    Icon(imageVector = Icons.Default.SystemUpdate, contentDescription = null, tint = GoldLight)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isCheckingUpdate) {
+                                            stringResource(R.string.app_update_checking)
+                                        } else {
+                                            stringResource(R.string.app_update_check_cta)
+                                        },
+                                        color = GoldLight
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(

@@ -13,4 +13,13 @@
     <string name="webrtc_turn_url" translatable="false"></string>
     <string name="webrtc_turn_username" translatable="false"></string>
     <string name="webrtc_turn_credential" translatable="false"></string>
+    <string name="app_update_metadata_url" translatable="false">https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/app-update.json</string>
+    <string name="app_update_fallback_url" translatable="false">https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk</string>
+    <string name="app_update_available_title">New SOGO Update Available</string>
+    <string name="app_update_download_cta">Download APK</string>
+    <string name="app_update_later_cta">Later</string>
+    <string name="app_update_check_cta">Check for App Update</string>
+    <string name="app_update_checking">Checking for updates…</string>
+    <string name="app_update_up_to_date">You are on the latest version</string>
+    <string name="app_update_check_failed">Unable to check updates right now. Please try again later.</string>
 </resources>

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -78,7 +79,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.common.CountryFlagHelper
+import com.example.update.AppUpdateCheckState
+import com.example.update.AppUpdateParser
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,7 +139,12 @@ fun MainDashboardScreen(
     onWatchRewardedAd: () -> Unit = {},
     onBoostProfile: () -> Unit = {},
     onDirectoryClosed: () -> Unit = {},
-    onOpenOwnerAdmin: () -> Unit = {}
+    onOpenOwnerAdmin: () -> Unit = {},
+    appUpdateState: AppUpdateCheckState = AppUpdateCheckState.Idle,
+    isAppUpdateBannerDismissed: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
+    onDownloadAppUpdate: (String) -> Unit = {},
+    onDismissAppUpdate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -932,6 +942,103 @@ fun MainDashboardScreen(
                 }
             }
 
+            val updateAvailable = appUpdateState as? AppUpdateCheckState.UpdateAvailable
+            AnimatedVisibility(visible = updateAvailable != null && !isAppUpdateBannerDismissed) {
+                updateAvailable?.info?.let { info ->
+                    val sizeLabel = remember(info.apkSizeBytes) {
+                        AppUpdateParser.formatApkSize(info.apkSizeBytes)
+                    }
+                    val subtitle = buildString {
+                        append("v").append(info.versionName)
+                        if (sizeLabel.isNotBlank()) {
+                            append(" • ").append(sizeLabel)
+                        }
+                        if (info.releaseNotes.isNotBlank()) {
+                            append(" — ").append(info.releaseNotes)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("app_update_banner"),
+                        color = BurgundyDark,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.7f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = stringResource(R.string.app_update_available_title),
+                                    tint = GoldLight,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.app_update_available_title),
+                                        color = GoldLight,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        color = TextWhite,
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = onDismissAppUpdate,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("app_update_dismiss_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.app_update_later_cta),
+                                        color = TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Button(
+                                    onClick = { onDownloadAppUpdate(info.apkUrl) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("app_update_download_button"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = GoldAccent,
+                                        contentColor = MatteBlackBackground
+                                    ),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.app_update_download_cta),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             val dashboardError = uiState.errorMessage ?: dashboardPhotoPicker.errorMessage
             AnimatedVisibility(visible = dashboardPhotoPicker.isProcessing || uiState.isUpdatingPhoto) {
                 Surface(
@@ -1255,7 +1362,10 @@ fun MainDashboardScreen(
                             onSignOut = {
                                 viewModel.setPresence(false)
                                 signOut(credentialManager, coroutineScope, onSignOut)
-                            }
+                            },
+                            appUpdateState = appUpdateState,
+                            onCheckForUpdate = onCheckForUpdate,
+                            onDownloadAppUpdate = onDownloadAppUpdate
                         )
                     }
                 }

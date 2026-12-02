@@ -73,6 +73,8 @@ import com.example.ui.auth.resolveAppSessionDestination
 import com.example.ui.auth.signOut
 import com.example.ui.chat.ChatViewModel
 import com.example.ui.chat.ProfileAndChatScreen
+import com.example.update.AppUpdateCheckState
+import com.example.update.AppUpdateManager
 import com.example.ui.dashboard.MainDashboardScreen
 import com.example.ui.dashboard.MainDashboardViewModel
 import com.example.ui.profile.MemberProfileSetupScreen
@@ -443,6 +445,9 @@ fun TwoDestinationNavigator(
         ?: remember { mutableStateOf(null) })
     val rewardCredits by (adMobManager?.rewardCredits?.collectAsState()
         ?: remember { mutableStateOf(0) })
+    val appUpdateManager = remember(context) { AppUpdateManager(context) }
+    val appUpdateState by appUpdateManager.state.collectAsState()
+    val isAppUpdateBannerDismissed by appUpdateManager.isBannerDismissed.collectAsState()
 
     // Lifecycle-based Real-time Online Status + Ad preload on resume
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -502,6 +507,7 @@ fun TwoDestinationNavigator(
             val repo = SogoRepository(SogoRepository.getFirestoreInstance(context), Firebase.auth)
             repo.saveFcmToken(token)
         }
+        appUpdateManager.checkForUpdate(manual = false)
     }
 
     LaunchedEffect(callUiState.phase) {
@@ -709,6 +715,19 @@ fun TwoDestinationNavigator(
                     if (dashboardState.isOwnerCandidate) {
                         showOwnerAdminDashboard = true
                     }
+                },
+                appUpdateState = appUpdateState,
+                isAppUpdateBannerDismissed = isAppUpdateBannerDismissed,
+                onCheckForUpdate = {
+                    coroutineScope.launch {
+                        appUpdateManager.checkForUpdate(manual = true)
+                    }
+                },
+                onDownloadAppUpdate = { apkUrl ->
+                    appUpdateManager.openDownloadInBrowser(context, apkUrl)
+                },
+                onDismissAppUpdate = {
+                    appUpdateManager.dismissBanner()
                 }
             )
         } else {
