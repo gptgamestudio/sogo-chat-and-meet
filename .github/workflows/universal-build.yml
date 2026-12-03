@@ -49,9 +49,11 @@ jobs:
               for fn in files:
                   if fn.endswith((".kt", ".java", ".xml")):
                       fp = os.path.join(root_dir, fn)
-                      if "3940256099942544" in open(fp, encoding="utf-8", errors="ignore").read():
-                          print(f"ERROR: Test AdMob ID detected in {fp}", file=sys.stderr)
-                          sys.exit(1)
+                      txt = open(fp, encoding="utf-8", errors="ignore").read()
+                      for forbidden in ("3940256099942544", "ConsentDebugSettings", "addTestDeviceHashedId", "setTestDeviceIds"):
+                          if forbidden in txt:
+                              print(f"ERROR: Forbidden test AdMob config ({forbidden}) detected in {fp}", file=sys.stderr)
+                              sys.exit(1)
           print("Validated JSON, XML, policy docs, live AdMob config, and required repository metadata.")
           PY
 

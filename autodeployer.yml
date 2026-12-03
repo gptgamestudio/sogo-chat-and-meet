@@ -72,8 +72,8 @@ required_secrets_names_only:
     - "RELEASE_KEYSTORE_BASE64"
     - "STORE_PASSWORD"
     - "KEY_PASSWORD"
-  monetization:
-    - "ADMOB_BANNER_UNIT_ID"
+  monetization_optional_override:
+    - "ADMOB_BANNER_UNIT_ID" # Already live in strings.xml (ca-app-pub-9786472984542330/7035475658)
   webrtc_turn_optional:
     - "WEBRTC_TURN_URL"
     - "WEBRTC_TURN_USERNAME"

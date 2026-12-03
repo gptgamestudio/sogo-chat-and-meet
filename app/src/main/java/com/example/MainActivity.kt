@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        (application as? SogoApplication)?.adMobManager?.gatherConsentAndInitialize(this)
         enableEdgeToEdge()
         IncomingCallNotificationHelper.ensureNotificationChannel(this)
         handleIncomingCallIntent(intent)
@@ -501,6 +502,8 @@ fun TwoDestinationNavigator(
     val adMobManager = remember(context) {
         (context.applicationContext as? SogoApplication)?.adMobManager
     }
+    val isAdSdkInitialized by (adMobManager?.isSdkInitialized?.collectAsState()
+        ?: remember { mutableStateOf(false) })
     val adStatusMessage by (adMobManager?.adStatusMessage?.collectAsState()
         ?: remember { mutableStateOf(null) })
     val rewardCredits by (adMobManager?.rewardCredits?.collectAsState()
@@ -851,6 +854,7 @@ fun TwoDestinationNavigator(
         if (adMobManager != null && callUiState.phase == CallPhase.IDLE) {
             MovableBottomAdBanner(
                 bannerUnitId = adMobManager.bannerUnitId,
+                isSdkReady = isAdSdkInitialized,
                 defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 76.dp else 0.dp
             )
         }

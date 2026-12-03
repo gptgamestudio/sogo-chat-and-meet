@@ -77,6 +77,7 @@ import kotlin.math.roundToInt
 @Composable
 fun MovableBottomAdBanner(
     bannerUnitId: String,
+    isSdkReady: Boolean = true,
     defaultBottomPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -91,6 +92,13 @@ fun MovableBottomAdBanner(
     var adViewRef by remember(bannerUnitId) { mutableStateOf<AdView?>(null) }
     var bannerRetryCount by remember(bannerUnitId) { mutableIntStateOf(0) }
     var hasLoadedOnce by remember(bannerUnitId) { mutableStateOf(false) }
+
+    LaunchedEffect(isSdkReady, adViewRef) {
+        val adView = adViewRef
+        if (isSdkReady && adView != null && !hasLoadedOnce) {
+            runCatching { adView.loadAd(AdRequest.Builder().build()) }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, adViewRef) {
         val adView = adViewRef

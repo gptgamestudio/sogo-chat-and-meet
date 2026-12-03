@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -82,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.SogoApplication
+import com.example.ads.findActivity
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyContainer
 import com.example.ui.theme.BurgundyDark
@@ -796,6 +800,14 @@ private fun SafetyQuickActionsCard(
 @Composable
 private fun SafetyPolicyLinksCard() {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val adMobManager = remember(context) {
+        (context.applicationContext as? SogoApplication)?.adMobManager
+    }
+    val isPrivacyOptionsRequired by (adMobManager?.isPrivacyOptionsRequired?.collectAsState()
+        ?: remember { mutableStateOf(false) })
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MatteBlackSurface),
@@ -851,6 +863,20 @@ private fun SafetyPolicyLinksCard() {
                 Icon(imageVector = Icons.Default.Gavel, contentDescription = null, tint = GoldAccent)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("View Terms & Safety Policy", color = TextWhite, fontWeight = FontWeight.SemiBold)
+            }
+            if (isPrivacyOptionsRequired && activity != null && adMobManager != null) {
+                OutlinedButton(
+                    onClick = { adMobManager.showPrivacyOptionsForm(activity) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("safety_ad_privacy_choices_button"),
+                    border = BorderStroke(1.dp, OutlineGold)
+                ) {
+                    Icon(imageVector = Icons.Default.Security, contentDescription = null, tint = GoldLight)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ad Privacy Choices", color = GoldLight, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

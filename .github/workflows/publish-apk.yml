@@ -187,15 +187,15 @@ jobs:
           python3 - <<'PY'
           import os, sys, xml.etree.ElementTree as ET
 
-          test_pub = "3940256099942544"
           for root_dir, _, files in os.walk("app/src/main"):
               for fn in files:
                   fp = os.path.join(root_dir, fn)
                   if fn.endswith((".kt", ".java", ".xml")):
                       content = open(fp, encoding="utf-8", errors="ignore").read()
-                      if test_pub in content:
-                          print(f"ERROR: Google AdMob test ID found in production source: {fp}", file=sys.stderr)
-                          sys.exit(1)
+                      for forbidden in ("3940256099942544", "ConsentDebugSettings", "addTestDeviceHashedId", "setTestDeviceIds"):
+                          if forbidden in content:
+                              print(f"ERROR: Forbidden test AdMob config ({forbidden}) found in {fp}", file=sys.stderr)
+                              sys.exit(1)
 
           strings = {
               e.attrib.get("name"): (e.text or "").strip()

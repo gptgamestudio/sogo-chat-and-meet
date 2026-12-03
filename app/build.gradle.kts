@@ -142,6 +142,7 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)
   implementation(libs.play.services.ads)
+  implementation(libs.user.messaging.platform)
   implementation(libs.stream.webrtc.android)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)

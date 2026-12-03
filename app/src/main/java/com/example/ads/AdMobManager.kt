@@ -43,8 +43,7 @@ object AdMobConfig {
     const val MIN_SESSION_WARMUP_MS = 20_000L
     const val MIN_INTERSTITIAL_INTERVAL_MS = 90_000L
 
-    @Suppress("UNUSED_PARAMETER")
-    fun resolveUnitIds(context: Context, isDebug: Boolean = BuildConfig.DEBUG): AdUnitIds {
+    fun resolveUnitIds(context: Context): AdUnitIds {
         return AdUnitIds(
             interstitialPrimaryId = context.getString(R.string.admob_interstitial_primary_unit_id)
                 .trim()
@@ -79,21 +78,20 @@ object AdMobConfig {
 
 class AdMobManager(
     context: Context,
-    private val isDebug: Boolean = BuildConfig.DEBUG,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val unitIds: AdUnitIds = AdMobConfig.resolveUnitIds(appContext, isDebug)
+    private val unitIds: AdUnitIds = AdMobConfig.resolveUnitIds(appContext)
     val bannerUnitId: String get() = unitIds.bannerId
 
     private val sessionStartMs: Long = clockMs()
     private var lastInterstitialShownMs: Long = 0L
     private var preferPrimaryInterstitial: Boolean = true
     @Volatile
-    private var isInitialized: Boolean = false
+    private var isInitializeRequested: Boolean = false
 
     private var primaryInterstitial: InterstitialAd? = null
     private var secondaryInterstitial: InterstitialAd? = null
@@ -105,6 +103,12 @@ class AdMobManager(
     private var primaryRetryCount = 0
     private var secondaryRetryCount = 0
     private var rewardedRetryCount = 0
+
+    private val _isSdkInitialized = MutableStateFlow(false)
+    val isSdkInitialized: StateFlow<Boolean> = _isSdkInitialized.asStateFlow()
+
+    private val _isPrivacyOptionsRequired = MutableStateFlow(false)
+    val isPrivacyOptionsRequired: StateFlow<Boolean> = _isPrivacyOptionsRequired.asStateFlow()
 
     private val _isInterstitialReady = MutableStateFlow(false)
     val isInterstitialReady: StateFlow<Boolean> = _isInterstitialReady.asStateFlow()
@@ -119,18 +123,18 @@ class AdMobManager(
     val adStatusMessage: StateFlow<String?> = _adStatusMessage.asStateFlow()
 
     fun initialize() {
-        if (isInitialized) return
-        isInitialized = true
+        if (isInitializeRequested) return
+        isInitializeRequested = true
         ioScope.launch {
             try {
-                // Enforce strictly live 18+ production AdMob configuration with zero test device IDs
+                // Strictly live production adult-only Mobile Ads configuration
                 val requestConfig = RequestConfiguration.Builder()
-                    .setTestDeviceIds(emptyList())
                     .setTagForChildDirectedTreatment(RequestConfiguration.TAG_FOR_CHILD_DIRECTED_TREATMENT_FALSE)
                     .setTagForUnderAgeOfConsent(RequestConfiguration.TAG_FOR_UNDER_AGE_OF_CONSENT_FALSE)
                     .build()
                 MobileAds.setRequestConfiguration(requestConfig)
                 MobileAds.initialize(appContext) {
+                    _isSdkInitialized.value = true
                     scope.launch {
                         preloadAll()
                     }
@@ -138,6 +142,21 @@ class AdMobManager(
             } catch (t: Throwable) {
                 Log.w(TAG, "MobileAds initialization skipped (${t::class.java.simpleName})")
             }
+        }
+    }
+
+    fun gatherConsentAndInitialize(activity: Activity) {
+        AdMobConsentController.gatherConsent(activity) { canRequestAds, privacyOptionsRequired ->
+            _isPrivacyOptionsRequired.value = privacyOptionsRequired
+            if (canRequestAds) {
+                ensureAdsLoaded()
+            }
+        }
+    }
+
+    fun showPrivacyOptionsForm(activity: Activity) {
+        AdMobConsentController.showPrivacyOptionsForm(activity) {
+            ensureAdsLoaded()
         }
     }
 
@@ -154,7 +173,7 @@ class AdMobManager(
             primaryRetryCount = 0
             secondaryRetryCount = 0
             rewardedRetryCount = 0
-            if (!isInitialized) {
+            if (!isInitializeRequested) {
                 initialize()
             } else {
                 preloadAll()
