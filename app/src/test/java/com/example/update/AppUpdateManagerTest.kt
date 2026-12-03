@@ -172,4 +172,33 @@ class AppUpdateManagerTest {
         assertTrue(state is AppUpdateCheckState.UpdateAvailable)
         assertEquals("2.1.0", (state as AppUpdateCheckState.UpdateAvailable).info.versionName)
     }
+
+    @Test
+    fun isTrustedDownloadUrl_acceptsGitHubReleasesAndPagesMirror_rejectsUntrustedUrls() {
+        assertTrue(
+            AppUpdateParser.isTrustedDownloadUrl(
+                "https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk"
+            )
+        )
+        assertTrue(
+            AppUpdateParser.isTrustedDownloadUrl(
+                "https://gptgamestudio.github.io/sogo-chat-and-meet/SOGO-CHAT-AND-MEET.apk"
+            )
+        )
+        assertFalse(
+            AppUpdateParser.isTrustedDownloadUrl(
+                "http://gptgamestudio.github.io/sogo-chat-and-meet/SOGO-CHAT-AND-MEET.apk"
+            )
+        )
+        assertFalse(
+            AppUpdateParser.isTrustedDownloadUrl(
+                "https://gptgamestudio.github.io/sogo-chat-and-meet/index.html"
+            )
+        )
+        assertFalse(
+            AppUpdateParser.isTrustedDownloadUrl(
+                "https://evil.example.com/SOGO-CHAT-AND-MEET.apk"
+            )
+        )
+    }
 }

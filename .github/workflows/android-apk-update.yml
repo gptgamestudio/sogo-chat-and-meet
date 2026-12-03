@@ -167,6 +167,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
 
       - name: Generate Real app-update.json Metadata
+        id: meta
         env:
           HAS_RELEASE: ${{ steps.keystore.outputs.has_release }}
           GITHUB_SHA: ${{ github.sha }}
@@ -209,6 +210,11 @@ jobs:
           with open("app-update.json", "w", encoding="utf-8") as f:
               json.dump(meta, f, indent=2)
               f.write("\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"sha256={sha256}\n")
+              out.write(f"size_mb={len(apk_bytes) / (1024 * 1024):.1f}\n")
+              out.write(f"version_name={vn}\n")
+              out.write(f"version_code={vc}\n")
           print(f"Generated app-update.json with sha256={sha256}")
           PY
 
@@ -255,3 +261,13 @@ jobs:
                 --latest=false
             fi
           fi
+
+          {
+            echo "### SOGO Android APK Update Release Summary"
+            echo ""
+            echo "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (code \`${{ steps.meta.outputs.version_code }}\`)"
+            echo "- **APK Size:** ${{ steps.meta.outputs.size_mb }} MB"
+            echo "- **SHA-256:** \`${{ steps.meta.outputs.sha256 }}\`"
+            echo "- **Direct APK URL:** https://github.com/${{ github.repository }}/releases/latest/download/SOGO-CHAT-AND-MEET.apk"
+            echo "- **GitHub Pages Portal:** https://gptgamestudio.github.io/sogo-chat-and-meet/"
+          } >> "$GITHUB_STEP_SUMMARY"

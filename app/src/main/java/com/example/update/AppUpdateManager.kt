@@ -39,11 +39,14 @@ sealed interface AppUpdateCheckState {
 
 object AppUpdateParser {
     private const val EXPECTED_APP_ID = "com.sogo.chatandmeet"
-    private const val TRUSTED_PREFIX = "https://github.com/gptgamestudio/sogo-chat-and-meet/"
+    private val TRUSTED_PREFIXES = listOf(
+        "https://github.com/gptgamestudio/sogo-chat-and-meet/",
+        "https://gptgamestudio.github.io/sogo-chat-and-meet/"
+    )
 
     fun isTrustedDownloadUrl(url: String): Boolean {
         val normalized = url.trim()
-        return normalized.startsWith(TRUSTED_PREFIX) &&
+        return TRUSTED_PREFIXES.any { normalized.startsWith(it) } &&
             (normalized.endsWith(".apk") || normalized.contains("/releases/"))
     }
 

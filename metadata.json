@@ -1,6 +1,6 @@
 {
   "name": "Sogo Chat & Meet",
-  "description": "Premium Filipino dating and private communication application.",
+  "description": "Global 18+ social discovery, stories, community groups, free WebRTC voice/video calling, AI translation, and private real-time chat.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

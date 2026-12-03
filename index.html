@@ -314,12 +314,14 @@
         <p class="section-desc" style="margin-bottom: 14px;">Compatible with Android 7.0 (API 24) and newer. The Android app also checks <code>app-update.json</code> automatically and notifies you when a new release is published.</p>
         <div class="cta-row" style="margin-bottom: 16px;">
           <a id="apk-download-install" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" target="_blank" rel="noopener noreferrer" class="btn-primary">Download Latest APK (SOGO-CHAT-AND-MEET.apk)</a>
+          <a id="apk-download-mirror" href="https://gptgamestudio.github.io/sogo-chat-and-meet/SOGO-CHAT-AND-MEET.apk" target="_blank" rel="noopener noreferrer" class="btn-secondary">Pages APK Mirror</a>
           <a id="apk-releases-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">View GitHub Releases</a>
           <a id="apk-artifact-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/actions/workflows/publish-apk.yml" target="_blank" rel="noopener noreferrer" class="btn-secondary">Latest CI Build</a>
         </div>
-        <p id="apk-release-meta" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 14px;">Official GitHub Release Hosting • Package: <code>com.sogo.chatandmeet</code></p>
+        <p id="apk-release-meta" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 14px;">Official GitHub Release &amp; Pages Hosting • Package: <code>com.sogo.chatandmeet</code></p>
+        <p id="apk-sha256-meta" style="font-size: 0.78rem; color: var(--muted); margin-bottom: 14px; word-break: break-all; display: none;"></p>
         <ol>
-          <li>Tap <strong>Download Latest APK</strong> above to fetch <strong>SOGO-CHAT-AND-MEET.apk</strong> from GitHub Releases (<code>latest</code>).</li>
+          <li>Tap <strong>Download Latest APK</strong> above to fetch <strong>SOGO-CHAT-AND-MEET.apk</strong> from GitHub Releases (<code>latest</code>) or use <strong>Pages APK Mirror</strong>.</li>
           <li>If prompted by Android, enable <strong>Settings → Allow from this source</strong> for your browser or file manager.</li>
           <li>Tap <strong>Install</strong>, confirm package ID <code>com.sogo.chatandmeet</code>, and open <strong>SOGO CHAT AND MEET</strong>.</li>
         </ol>
@@ -351,12 +353,15 @@
       }
 
       var repoBase = "https://github.com/" + owner + "/" + repo;
+      var pagesBase = "https://" + owner + ".github.io/" + repo;
       var latestApkUrl = repoBase + "/releases/latest/download/SOGO-CHAT-AND-MEET.apk";
+      var pagesMirrorUrl = pagesBase + "/SOGO-CHAT-AND-MEET.apk";
       var workflowRunsUrl = repoBase + "/actions/workflows/publish-apk.yml";
       var releasesUrl = repoBase + "/releases";
 
       var heroBtn = document.getElementById("apk-download-hero");
       var installBtn = document.getElementById("apk-download-install");
+      var mirrorBtn = document.getElementById("apk-download-mirror");
       var releasesBtn = document.getElementById("apk-releases-link");
       var artifactBtn = document.getElementById("apk-artifact-link");
 
@@ -366,10 +371,20 @@
         heroBtn.rel = "noopener noreferrer";
       }
       if (installBtn) installBtn.href = latestApkUrl;
+      if (mirrorBtn) mirrorBtn.href = latestApkUrl;
       if (releasesBtn) releasesBtn.href = releasesUrl;
       if (artifactBtn) artifactBtn.href = workflowRunsUrl;
 
       if (typeof fetch !== "function") return;
+
+      fetch("./SOGO-CHAT-AND-MEET.apk", { method: "HEAD" })
+        .then(function (res) {
+          if (res.ok && mirrorBtn) {
+            mirrorBtn.href = pagesMirrorUrl;
+            mirrorBtn.textContent = "Download Pages APK Mirror";
+          }
+        })
+        .catch(function () {});
 
       var apiRunsUrl = "https://api.github.com/repos/" + owner + "/" + repo + "/actions/workflows/publish-apk.yml/runs?status=success&per_page=1";
       fetch(apiRunsUrl, { headers: { Accept: "application/vnd.github+json" } })
@@ -387,12 +402,20 @@
         var mb = meta.apkSizeBytes ? (meta.apkSizeBytes / (1024 * 1024)).toFixed(1) + " MB" : "";
         var parts = ["Version " + meta.versionName + " (code " + meta.versionCode + ")"];
         if (mb) parts.push(mb);
-        if (meta.sha256) parts.push("SHA-256: " + meta.sha256.slice(0, 16) + "…");
+        if (meta.updatedAtUtc) parts.push("Updated " + meta.updatedAtUtc.replace("T", " ").replace("Z", " UTC"));
         var summary = (meta.releasePublished ? "Live GitHub Release" : "Prepared Release") + " • " + parts.join(" • ");
         var metaEl = document.getElementById("apk-release-meta");
         var heroMeta = document.getElementById("apk-hero-meta");
+        var shaEl = document.getElementById("apk-sha256-meta");
         if (metaEl) metaEl.textContent = summary;
         if (heroMeta) heroMeta.textContent = "Package: com.sogo.chatandmeet • " + parts.join(" • ");
+        if (shaEl && meta.sha256) {
+          shaEl.style.display = "block";
+          shaEl.textContent = "Verified SHA-256: ";
+          var codeEl = document.createElement("code");
+          codeEl.textContent = String(meta.sha256);
+          shaEl.appendChild(codeEl);
+        }
       }
 
       fetch("./app-update.json")

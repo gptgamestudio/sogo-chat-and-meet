@@ -57,6 +57,8 @@ distribution:
     terms_of_service: "terms.html"
     app_ads_txt: "app-ads.txt"
     url: "https://gptgamestudio.github.io/sogo-chat-and-meet/"
+    pages_apk_mirror_url: "https://gptgamestudio.github.io/sogo-chat-and-meet/SOGO-CHAT-AND-MEET.apk"
+    pages_metadata_url: "https://gptgamestudio.github.io/sogo-chat-and-meet/app-update.json"
   google_play:
     enabled_when_configured: false
     status: "deferred-until-playstore-account"
