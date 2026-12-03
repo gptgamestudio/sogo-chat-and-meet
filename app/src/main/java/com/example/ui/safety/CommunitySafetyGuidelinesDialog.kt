@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -454,6 +455,10 @@ fun CommunitySafetyGuidelinesDialog(
                             )
                         }
                     }
+
+                    item(key = "safety_policy_links") {
+                        SafetyPolicyLinksCard()
+                    }
                 }
             }
         }
@@ -787,3 +792,67 @@ private fun SafetyQuickActionsCard(
         }
     }
 }
+
+@Composable
+private fun SafetyPolicyLinksCard() {
+    val uriHandler = LocalUriHandler.current
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MatteBlackSurface),
+        border = BorderStroke(1.dp, OutlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("safety_policy_links_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "OFFICIAL POLICIES & SUPPORT",
+                color = GoldAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+            Text(
+                text = "Review our hosted Privacy Policy and 18+ Terms of Service anytime.",
+                color = TextDim,
+                fontSize = 11.sp
+            )
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        uriHandler.openUri("https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("safety_privacy_policy_link_button"),
+                border = BorderStroke(1.dp, OutlineGold)
+            ) {
+                Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = GoldLight)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("View Privacy Policy", color = GoldLight, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        uriHandler.openUri("https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("safety_terms_link_button"),
+                border = BorderStroke(1.dp, OutlineSubtle)
+            ) {
+                Icon(imageVector = Icons.Default.Gavel, contentDescription = null, tint = GoldAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("View Terms & Safety Policy", color = TextWhite, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+

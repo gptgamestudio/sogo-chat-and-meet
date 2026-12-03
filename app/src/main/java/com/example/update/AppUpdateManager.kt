@@ -125,6 +125,7 @@ class AppUpdateManager(
 ) {
     private val appContext = context.applicationContext
     private val metadataUrl: String = appContext.getString(R.string.app_update_metadata_url)
+    private val fallbackMetadataUrl: String = GITHUB_PAGES_METADATA_URL
     private val fallbackDownloadUrl: String = appContext.getString(R.string.app_update_fallback_url)
 
     private val _state = MutableStateFlow<AppUpdateCheckState>(AppUpdateCheckState.Idle)
@@ -144,9 +145,21 @@ class AppUpdateManager(
             _state.value = AppUpdateCheckState.Checking
         }
 
-        val raw = runCatching { metadataFetcher(metadataUrl) }
-            .onFailure { Log.d(TAG, "Update check skipped: ${it::class.java.simpleName}") }
-            .getOrNull()
+        val candidateUrls = listOf(metadataUrl, fallbackMetadataUrl)
+            .map { it.trim() }
+            .filter { it.startsWith("https://") }
+            .distinct()
+
+        var raw: String? = null
+        for (url in candidateUrls) {
+            val fetched = runCatching { metadataFetcher(url) }
+                .onFailure { Log.d(TAG, "Update check failed for $url: ${it::class.java.simpleName}") }
+                .getOrNull()
+            if (!fetched.isNullOrBlank()) {
+                raw = fetched
+                break
+            }
+        }
 
         if (raw == null) {
             if (manual) {
@@ -192,24 +205,49 @@ class AppUpdateManager(
 
     companion object {
         private const val TAG = "AppUpdateManager"
+        private const val MAX_REDIRECTS = 5
+        const val GITHUB_PAGES_METADATA_URL =
+            "https://gptgamestudio.github.io/sogo-chat-and-meet/app-update.json"
 
         suspend fun fetchHttpsText(targetUrl: String): String = withContext(Dispatchers.IO) {
-            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 6_000
-                instanceFollowRedirects = true
-                setRequestProperty("Accept", "application/json")
-            }
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    error("HTTP $code")
+            var currentUrl = targetUrl.trim()
+            require(currentUrl.startsWith("https://")) { "Only HTTPS update metadata URLs are allowed" }
+
+            for (hop in 0..MAX_REDIRECTS) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 7_000
+                    readTimeout = 7_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "SogoChatAndMeet-Android/${BuildConfig.VERSION_NAME}")
                 }
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } finally {
-                conn.disconnect()
+                try {
+                    val code = conn.responseCode
+                    if (code in listOf(
+                            HttpURLConnection.HTTP_MOVED_PERM,
+                            HttpURLConnection.HTTP_MOVED_TEMP,
+                            HttpURLConnection.HTTP_SEE_OTHER,
+                            307,
+                            308
+                        )
+                    ) {
+                        val location = conn.getHeaderField("Location")?.trim()
+                            ?: error("Redirect HTTP $code missing Location header")
+                        val resolved = URL(URL(currentUrl), location).toString()
+                        require(resolved.startsWith("https://")) { "Refusing non-HTTPS redirect: $resolved" }
+                        currentUrl = resolved
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        error("HTTP $code")
+                    }
+                    return@withContext conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
             }
+            error("Too many HTTP redirects while fetching update metadata")
         }
     }
 }

@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SOGO CHAT AND MEET — Android APK Presentation & User Guide</title>
-  <meta name="description" content="Official presentation and user guide for SOGO CHAT AND MEET Android app — 18+ verified social discovery, free video calling, everyday activities, and private real-time chat." />
+  <title>SOGO CHAT AND MEET — Global 18+ Social Connection, APK Download &amp; Guide</title>
+  <meta name="description" content="Official download portal and user guide for SOGO CHAT AND MEET (com.sogo.chatandmeet) — global 18+ social discovery, ephemeral stories, community groups, free WebRTC voice/video calls, AI message translation, and private chat." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://gptgamestudio.github.io/sogo-chat-and-meet/" />
   <link rel="sitemap" type="application/xml" title="Sitemap" href="https://gptgamestudio.github.io/sogo-chat-and-meet/sitemap.xml" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="SOGO CHAT AND MEET — Android APK &amp; User Guide" />
-  <meta property="og:description" content="18+ verified social discovery, free WebRTC audio/video calling, everyday activities, and private chat for Android 7.0+." />
+  <meta property="og:title" content="SOGO CHAT AND MEET — Global 18+ Social Connection &amp; Android APK" />
+  <meta property="og:description" content="Global 18+ social discovery, stories, community groups, free WebRTC voice/video calling, AI translation, and private chat for Android 7.0+." />
   <meta property="og:url" content="https://gptgamestudio.github.io/sogo-chat-and-meet/" />
   <style>
     :root {
@@ -27,11 +27,7 @@
       --border: rgba(212, 175, 55, 0.25);
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
@@ -42,11 +38,7 @@
       line-height: 1.6;
     }
 
-    .container {
-      max-width: 1080px;
-      margin: 0 auto;
-      padding: 24px 20px 72px;
-    }
+    .container { max-width: 1080px; margin: 0 auto; padding: 24px 20px 72px; }
 
     header {
       display: flex;
@@ -58,11 +50,7 @@
       flex-wrap: wrap;
     }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
+    .brand { display: flex; align-items: center; gap: 14px; }
 
     .brand img {
       width: 54px;
@@ -72,28 +60,14 @@
       object-fit: cover;
     }
 
-    .brand-title {
-      font-size: 1.15rem;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: var(--gold-light);
-    }
+    .brand-title { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.08em; color: var(--gold-light); }
+    .brand-sub { font-size: 0.82rem; color: var(--muted); }
 
-    .brand-sub {
-      font-size: 0.82rem;
-      color: var(--muted);
-    }
-
-    .nav-links {
-      display: flex;
-      gap: 16px;
-      flex-wrap: wrap;
-    }
-
+    .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
     .nav-links a {
       color: var(--text);
       text-decoration: none;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       font-weight: 600;
       padding: 8px 14px;
       border-radius: 999px;
@@ -101,11 +75,7 @@
       border: 1px solid rgba(255, 255, 255, 0.08);
       transition: 0.2s ease;
     }
-
-    .nav-links a:hover {
-      border-color: var(--gold);
-      color: var(--gold-light);
-    }
+    .nav-links a:hover { border-color: var(--gold); color: var(--gold-light); }
 
     .hero {
       display: grid;
@@ -134,28 +104,11 @@
       margin-bottom: 16px;
     }
 
-    h1 {
-      font-size: clamp(1.9rem, 3.6vw, 2.8rem);
-      line-height: 1.15;
-      margin-bottom: 14px;
-    }
+    h1 { font-size: clamp(1.9rem, 3.6vw, 2.7rem); line-height: 1.15; margin-bottom: 14px; }
+    h1 span { color: var(--gold-light); }
+    .hero p { color: var(--muted); font-size: 1rem; margin-bottom: 20px; }
 
-    h1 span {
-      color: var(--gold-light);
-    }
-
-    .hero p {
-      color: var(--muted);
-      font-size: 1rem;
-      margin-bottom: 22px;
-    }
-
-    .cta-row {
-      display: flex;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
+    .cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
     .btn-primary {
       display: inline-block;
       background: linear-gradient(135deg, var(--burgundy), #9b1a36);
@@ -167,7 +120,6 @@
       font-weight: 700;
       font-size: 0.95rem;
     }
-
     .btn-secondary {
       display: inline-block;
       background: var(--surface);
@@ -180,35 +132,26 @@
       font-size: 0.95rem;
     }
 
-    .hero-img {
-      width: 100%;
-      border-radius: 18px;
-      border: 1px solid var(--border);
-      display: block;
-    }
+    .hero-img { width: 100%; border-radius: 18px; border: 1px solid var(--border); display: block; }
+    section { margin-top: 52px; }
+    .section-title { font-size: 1.6rem; font-weight: 800; margin-bottom: 8px; color: var(--gold-light); }
+    .section-desc { color: var(--muted); margin-bottom: 24px; }
 
-    section {
-      margin-top: 56px;
-    }
-
-    .section-title {
-      font-size: 1.65rem;
-      font-weight: 800;
-      margin-bottom: 8px;
-      color: var(--gold-light);
-    }
-
-    .section-desc {
-      color: var(--muted);
-      margin-bottom: 24px;
-    }
-
-    .gallery {
+    .feature-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 24px;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 18px;
     }
+    .feature-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+    }
+    .feature-card h3 { font-size: 1.02rem; color: var(--gold-light); margin-bottom: 6px; }
+    .feature-card p { font-size: 0.88rem; color: var(--muted); }
 
+    .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
     .shot-card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -216,62 +159,19 @@
       padding: 18px;
       text-align: center;
     }
+    .shot-card img { width: 100%; max-height: 480px; object-fit: cover; border-radius: 16px; margin-bottom: 14px; }
+    .shot-card h3 { font-size: 1.1rem; color: var(--text); margin-bottom: 6px; }
+    .shot-card p { font-size: 0.9rem; color: var(--muted); }
 
-    .shot-card img {
-      width: 100%;
-      max-height: 480px;
-      object-fit: cover;
-      border-radius: 16px;
-      margin-bottom: 14px;
-    }
-
-    .shot-card h3 {
-      font-size: 1.1rem;
-      color: var(--text);
-      margin-bottom: 6px;
-    }
-
-    .shot-card p {
-      font-size: 0.9rem;
-      color: var(--muted);
-    }
-
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 18px;
-    }
-
-    .step-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 20px;
-    }
-
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 18px; }
+    .step-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; }
     .step-num {
-      width: 34px;
-      height: 34px;
-      border-radius: 50%;
-      background: var(--burgundy);
-      border: 1px solid var(--gold);
-      color: var(--gold-light);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      margin-bottom: 12px;
+      width: 34px; height: 34px; border-radius: 50%;
+      background: var(--burgundy); border: 1px solid var(--gold); color: var(--gold-light);
+      display: inline-flex; align-items: center; justify-content: center; font-weight: 800; margin-bottom: 12px;
     }
-
-    .step-card h3 {
-      font-size: 1.05rem;
-      margin-bottom: 8px;
-    }
-
-    .step-card p {
-      font-size: 0.9rem;
-      color: var(--muted);
-    }
+    .step-card h3 { font-size: 1.05rem; margin-bottom: 8px; }
+    .step-card p { font-size: 0.9rem; color: var(--muted); }
 
     .install-box {
       background: linear-gradient(135deg, rgba(109, 18, 38, 0.35), rgba(23, 21, 27, 0.95));
@@ -279,21 +179,9 @@
       border-radius: 22px;
       padding: 26px;
     }
-
-    .install-box ol {
-      padding-left: 20px;
-      margin-top: 12px;
-      color: var(--text);
-    }
-
-    .install-box li {
-      margin-bottom: 8px;
-      color: var(--muted);
-    }
-
-    .install-box strong {
-      color: var(--text);
-    }
+    .install-box ol { padding-left: 20px; margin-top: 12px; color: var(--text); }
+    .install-box li { margin-bottom: 8px; color: var(--muted); }
+    .install-box strong { color: var(--text); }
 
     footer {
       margin-top: 64px;
@@ -303,12 +191,11 @@
       color: var(--muted);
       font-size: 0.85rem;
     }
+    footer a { color: var(--gold-light); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
 
     @media (max-width: 820px) {
-      .hero {
-        grid-template-columns: 1fr;
-        padding: 22px;
-      }
+      .hero { grid-template-columns: 1fr; padding: 22px; }
     }
   </style>
 </head>
@@ -319,117 +206,134 @@
         <img src="app/src/main/res/drawable/ic_sogo_launcher.png" alt="SOGO CHAT AND MEET Logo" />
         <div>
           <div class="brand-title">SOGO CHAT AND MEET</div>
-          <div class="brand-sub">Android APK • 18+ Verified Social &amp; Private Chat</div>
+          <div class="brand-sub">Global 18+ Social Connection Platform • Android APK v2.0.0</div>
         </div>
       </div>
       <nav class="nav-links">
-        <a href="#photos">Photos</a>
-        <a href="#how-to-use">Paano Gamitin</a>
-        <a href="#install">Install APK</a>
+        <a href="#features">Features</a>
+        <a href="#photos">Preview</a>
+        <a href="#install">Download APK</a>
+        <a href="./privacy-policy.html">Privacy</a>
+        <a href="./terms.html">Terms</a>
       </nav>
     </header>
 
     <section class="hero">
       <div>
-        <div class="pill">● Android 7.0+ (API 24+) • 18+ Community • Free Video Call</div>
-        <h1>Kilalanin at Makipag-Chat nang Ligtas sa <span>SOGO CHAT AND MEET</span></h1>
+        <div class="pill">● Android 7.0+ (API 24+) • 18+ Community • Live Global Hosting</div>
+        <h1>Connect Worldwide in Real Time on <span>SOGO CHAT AND MEET</span></h1>
         <p>
-          Isang modernong dark-mode social discovery, free video calling, everyday activities, at private chat app para sa mga 18+ verified adults sa Pilipinas at abroad. Mabilis ang Google Sign-In, may emojis &amp; reactions, at kumpleto sa safety controls.
+          Global 18+ social networking with Worldwide Country &amp; Language Discovery, 24-hour Stories, Community Groups, Free WebRTC Voice &amp; Video Calls, AI Message Translation, and Light &amp; Dark luxury themes.
         </p>
         <div class="cta-row">
           <a id="apk-download-hero" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" class="btn-primary">Download Latest APK</a>
-          <a href="#how-to-use" class="btn-secondary">Paano Gamitin</a>
+          <a href="#install" class="btn-secondary">Install Guide</a>
         </div>
+        <p id="apk-hero-meta" style="font-size: 0.84rem; color: var(--gold-light); margin-top: 12px; margin-bottom: 0;">
+          Package: <code>com.sogo.chatandmeet</code> • Version 2.0.0 • Direct GitHub Release Hosting
+        </p>
       </div>
       <img class="hero-img" src="docs/images/sogo-hero-showcase.jpg" alt="SOGO CHAT AND MEET Showcase" />
     </section>
 
+    <section id="features">
+      <h2 class="section-title">Global Social Connection Platform</h2>
+      <p class="section-desc">Built for speed, privacy, and genuine cross-border friendships with 5-tab navigation (Home, Discover, Friends, Messages, Profile).</p>
+      <div class="feature-grid">
+        <div class="feature-card">
+          <h3>Global Home &amp; Stories</h3>
+          <p>24-hour ephemeral stories with privacy controls (Public, Friends, Only Me), live Online Friends bar, notifications center, and recommended matches.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Worldwide Discovery &amp; Groups</h3>
+          <p>Filter global members by country, spoken language, interests, and online status. Join or create topic and language-based Community Groups.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Friends, Follows &amp; Enhanced Chat</h3>
+          <p>Friend requests, followers/following, favorites, message requests, conversation search, reply threads, reactions, typing indicators, and read receipts.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Voice, Video &amp; AI Translation</h3>
+          <p>Free 1-on-1 WebRTC voice and video calls plus multilingual interface options and on-demand chat message translation.</p>
+        </div>
+      </div>
+    </section>
+
     <section id="photos">
       <h2 class="section-title">App Photos &amp; Interface Preview</h2>
-      <p class="section-desc">Disenyong Matte Obsidian, Royal Burgundy, at Champagne Gold para sa komportableng paggamit araw at gabi.</p>
+      <p class="section-desc">Supports both Dark Obsidian &amp; Gold and Warm Daylight luxury themes.</p>
       <div class="gallery">
         <div class="shot-card">
           <img src="docs/images/sogo-discovery-dashboard.jpg" alt="SOGO Discovery Feed" />
-          <h3>Live Member Discovery</h3>
-          <p>Maghanap at mag-filter ayon sa Online Now, Gender, Location (Philippines o Overseas), at Age Range. I-tap lang ang <strong>Chat &amp; Meet</strong> para magsimula.</p>
+          <h3>Global Member Discovery</h3>
+          <p>Discover worldwide members online now, search by country, language, or interests, and start a chat or free video call with one tap.</p>
         </div>
         <div class="shot-card">
           <img src="docs/images/sogo-private-chat.jpg" alt="SOGO Private Chat" />
           <h3>Private One-on-One Chat</h3>
-          <p>Real-time chat na may Sent/Read checkmarks, Pinoy quick greeting stickers, at mabilisang Report/Block safety menu sa itaas.</p>
+          <p>Real-time encrypted-transport chat with replies, reactions, AI translation, read receipts, and instant block/report protection.</p>
         </div>
       </div>
     </section>
 
     <section id="how-to-use">
-      <h2 class="section-title">Paano Gamitin (Step-by-Step)</h2>
-      <p class="section-desc">Limang madaling hakbang para makapagsimula kaagad pagkatapos ma-install ang APK.</p>
+      <h2 class="section-title">Quick Start Guide</h2>
+      <p class="section-desc">Five simple steps after installing the official SOGO CHAT AND MEET APK.</p>
       <div class="steps">
         <div class="step-card">
           <div class="step-num">1</div>
           <h3>Google Sign-In</h3>
-          <p>Buksan ang app at i-tap ang <strong>Continue with Google</strong> para sa mabilis at secure na pag-login gamit ang iyong Google account.</p>
+          <p>Open the app and tap <strong>Continue with Google</strong> for one-tap Firebase Credential Manager authentication.</p>
         </div>
         <div class="step-card">
           <div class="step-num">2</div>
-          <h3>18+ Profile Setup</h3>
-          <p>Ilagay ang iyong Display Name, Birthday (18+ verified), Gender, City/Country, Personality, Interests, at maikling About Me.</p>
+          <h3>18+ Global Profile</h3>
+          <p>Set your display name, birthdate (18+ enforced), country, languages, interests, cover photo, and privacy preferences.</p>
         </div>
         <div class="step-card">
           <div class="step-num">3</div>
-          <h3>Discover, Friends &amp; Activities</h3>
-          <p>Sa Main Dashboard, mag-Add Friend, tingnan ang Online Strip, at mag-post o mag-react (Like, Heart, All Emojis) sa Everyday Activities.</p>
+          <h3>Explore &amp; Share Stories</h3>
+          <p>Browse Home, Stories, Community Groups, and Worldwide Discovery to follow, favorite, or add friends globally.</p>
         </div>
         <div class="step-card">
           <div class="step-num">4</div>
-          <h3>Free Video Call &amp; Private Chat</h3>
-          <p>I-tap ang <strong>Video Free</strong> o <strong>Chat Now</strong>, gumamit ng Emoji Keyboard Drawer, stickers, at bubble reactions.</p>
+          <h3>Chat, Translate &amp; Call</h3>
+          <p>Message with replies, reactions, typing indicators, on-demand translation, or start free WebRTC voice and video calls.</p>
         </div>
         <div class="step-card">
           <div class="step-num">5</div>
           <h3>Privacy &amp; Safety</h3>
-          <p>Gamitin ang Menu (⋮) para sa personal Dashboard toggles, Edit Profile, Block/Report Member, o Delete Account.</p>
+          <p>Customize visibility toggles, manage message requests, block or report accounts, check updates, or delete your account anytime.</p>
         </div>
       </div>
     </section>
 
     <section id="install">
       <div class="install-box">
-        <h2 class="section-title">Paano I-Download at I-Install ang APK</h2>
-        <p class="section-desc" style="margin-bottom: 14px;">Compatible sa Android 7.0 (API 24) pataas. Direkta nang dina-download ang pinakabagong APK mula sa GitHub Releases (<code>latest</code>), o puwede ring kunin sa Workflow Artifacts.</p>
+        <h2 class="section-title">Download &amp; Install Latest APK</h2>
+        <p class="section-desc" style="margin-bottom: 14px;">Compatible with Android 7.0 (API 24) and newer. The Android app also checks <code>app-update.json</code> automatically and notifies you when a new release is published.</p>
         <div class="cta-row" style="margin-bottom: 16px;">
           <a id="apk-download-install" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" target="_blank" rel="noopener noreferrer" class="btn-primary">Download Latest APK (SOGO-CHAT-AND-MEET.apk)</a>
           <a id="apk-releases-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">View GitHub Releases</a>
-          <a id="apk-artifact-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/actions/workflows/publish-apk.yml" target="_blank" rel="noopener noreferrer" class="btn-secondary">Latest CI Artifact</a>
+          <a id="apk-artifact-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/actions/workflows/publish-apk.yml" target="_blank" rel="noopener noreferrer" class="btn-secondary">Latest CI Build</a>
         </div>
         <p id="apk-release-meta" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 14px;">Official GitHub Release Hosting • Package: <code>com.sogo.chatandmeet</code></p>
         <ol>
-          <li>I-tap ang <strong>Download Latest APK</strong> button sa itaas para ma-download agad ang pinakabagong <strong>SOGO-CHAT-AND-MEET.apk</strong> mula sa GitHub <strong>Releases / latest</strong>.</li>
-          <li>Kung mas gusto mong kunin sa GitHub Actions, i-tap ang <strong>Latest CI Artifact</strong> (kailangan naka-sign in sa GitHub), i-download ang <strong>SOGO-CHAT-AND-MEET-apk</strong>, at i-unzip ito.</li>
-          <li>Kapag lumabas ang prompt sa Android, piliin ang <strong>Settings → Allow from this source</strong> para sa APK installation.</li>
-          <li>I-tap ang <strong>Install</strong>, hintaying matapos, at buksan ang app.</li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="manual-release-verification">
-      <div class="install-box">
-        <h2 class="section-title">Manual Release Verification</h2>
-        <p class="section-desc" style="margin-bottom: 14px;">Para sa mga user o tester na gustong i-verify ang release version at assets sa GitHub bago mag-install.</p>
-        <div class="cta-row" style="margin-bottom: 16px;">
-          <a id="apk-draft-release-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">Open GitHub Releases</a>
-        </div>
-        <ol>
-          <li>Buksan ang <strong>Open GitHub Releases</strong> button sa itaas at piliin ang <strong>Latest</strong> release (<code>SOGO CHAT AND MEET — Latest Android APK</code>).</li>
-          <li>I-expand ang <strong>Assets</strong> section at i-tap direkta ang <strong>SOGO-CHAT-AND-MEET.apk</strong> para ma-download ang pre-built APK nang hindi na kailangang mag-extract ng <code>.zip</code> file.</li>
-          <li>Pagkatapos ma-download, buksan ang APK mula sa <strong>Downloads / File Manager</strong>, payagan ang <strong>Install unknown apps</strong> kung hihingin, at i-verify ang package ID (<code>com.sogo.chatandmeet</code>) habang ini-install.</li>
+          <li>Tap <strong>Download Latest APK</strong> above to fetch <strong>SOGO-CHAT-AND-MEET.apk</strong> from GitHub Releases (<code>latest</code>).</li>
+          <li>If prompted by Android, enable <strong>Settings → Allow from this source</strong> for your browser or file manager.</li>
+          <li>Tap <strong>Install</strong>, confirm package ID <code>com.sogo.chatandmeet</code>, and open <strong>SOGO CHAT AND MEET</strong>.</li>
         </ol>
       </div>
     </section>
 
     <footer>
-      <p><strong>SOGO CHAT AND MEET</strong> (<code>com.sogo.chatandmeet</code>) • Strictly 18+ Verified Adults Only</p>
-      <p style="margin-top: 6px;">Includes Live Member Discovery, Free WebRTC Audio/Video Calling, Everyday Activities, Private Chat &amp; Emojis.</p>
+      <p><strong>SOGO CHAT AND MEET</strong> (<code>com.sogo.chatandmeet</code>) • Strictly 18+ Adults Only • Support: <a href="mailto:gptgamestudioph@gmail.com">gptgamestudioph@gmail.com</a></p>
+      <p style="margin-top: 8px;">
+        <a href="./privacy-policy.html">Privacy Policy</a> •
+        <a href="./terms.html">Terms &amp; Community Safety</a> •
+        <a href="./app-ads.txt">Authorized Sellers (app-ads.txt)</a> •
+        <a href="https://github.com/gptgamestudio/sogo-chat-and-meet">GitHub Repository</a>
+      </p>
     </footer>
   </div>
 
@@ -441,7 +345,9 @@
       if (host.endsWith(".github.io")) {
         owner = host.split(".")[0];
         var segments = window.location.pathname.split("/").filter(Boolean);
-        repo = segments.length > 0 ? segments[0] : host;
+        if (segments.length > 0 && !segments[0].endsWith(".html")) {
+          repo = segments[0];
+        }
       }
 
       var repoBase = "https://github.com/" + owner + "/" + repo;
@@ -453,7 +359,6 @@
       var installBtn = document.getElementById("apk-download-install");
       var releasesBtn = document.getElementById("apk-releases-link");
       var artifactBtn = document.getElementById("apk-artifact-link");
-      var draftReleaseBtn = document.getElementById("apk-draft-release-link");
 
       if (heroBtn) {
         heroBtn.href = latestApkUrl;
@@ -463,34 +368,46 @@
       if (installBtn) installBtn.href = latestApkUrl;
       if (releasesBtn) releasesBtn.href = releasesUrl;
       if (artifactBtn) artifactBtn.href = workflowRunsUrl;
-      if (draftReleaseBtn) draftReleaseBtn.href = releasesUrl;
 
       if (typeof fetch !== "function") return;
 
-      // Also resolve the Latest CI Artifact link to the newest successful run's #artifacts section
       var apiRunsUrl = "https://api.github.com/repos/" + owner + "/" + repo + "/actions/workflows/publish-apk.yml/runs?status=success&per_page=1";
       fetch(apiRunsUrl, { headers: { Accept: "application/vnd.github+json" } })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           var latestRun = data && Array.isArray(data.workflow_runs) ? data.workflow_runs[0] : null;
-          if (!latestRun || !latestRun.html_url) return;
-          if (artifactBtn) artifactBtn.href = latestRun.html_url + "#artifacts";
+          if (latestRun && latestRun.html_url && artifactBtn) {
+            artifactBtn.href = latestRun.html_url + "#artifacts";
+          }
         })
-        .catch(function () { /* Keep fallback workflow URL */ });
+        .catch(function () {});
 
-      var metaEl = document.getElementById("apk-release-meta");
-      var updateMetaUrl = repoBase + "/releases/latest/download/app-update.json";
-      fetch(updateMetaUrl)
+      function applyMetadata(meta) {
+        if (!meta || !meta.versionName) return;
+        var mb = meta.apkSizeBytes ? (meta.apkSizeBytes / (1024 * 1024)).toFixed(1) + " MB" : "";
+        var parts = ["Version " + meta.versionName + " (code " + meta.versionCode + ")"];
+        if (mb) parts.push(mb);
+        if (meta.sha256) parts.push("SHA-256: " + meta.sha256.slice(0, 16) + "…");
+        var summary = (meta.releasePublished ? "Live GitHub Release" : "Prepared Release") + " • " + parts.join(" • ");
+        var metaEl = document.getElementById("apk-release-meta");
+        var heroMeta = document.getElementById("apk-hero-meta");
+        if (metaEl) metaEl.textContent = summary;
+        if (heroMeta) heroMeta.textContent = "Package: com.sogo.chatandmeet • " + parts.join(" • ");
+      }
+
+      fetch("./app-update.json")
         .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (meta) {
-          if (!meta || !meta.versionName || !metaEl) return;
-          var mb = meta.apkSizeBytes ? (meta.apkSizeBytes / (1024 * 1024)).toFixed(1) + " MB" : "";
-          var parts = ["Version " + meta.versionName];
-          if (mb) parts.push(mb);
-          if (meta.sha256) parts.push("SHA-256: " + meta.sha256.slice(0, 16) + "…");
-          metaEl.textContent = "Hosted via GitHub Releases • " + parts.join(" • ");
+        .then(function (pagesMeta) {
+          if (pagesMeta && pagesMeta.releasePublished) {
+            applyMetadata(pagesMeta);
+          } else {
+            return fetch(repoBase + "/releases/latest/download/app-update.json")
+              .then(function (r) { return r.ok ? r.json() : pagesMeta; })
+              .then(applyMetadata)
+              .catch(function () { if (pagesMeta) applyMetadata(pagesMeta); });
+          }
         })
-        .catch(function () { /* Keep fallback summary */ });
+        .catch(function () {});
     })();
   </script>
 </body>

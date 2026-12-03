@@ -540,11 +540,11 @@ fun AuthScreen(
             )
 
             Text(
-                text = "PREMIUM FILIPINO PRIVATE DATING",
+                text = "GLOBAL 18+ SOCIAL CONNECTION",
                 color = GoldAccent,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 3.sp
+                letterSpacing = 2.6.sp
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -560,7 +560,7 @@ fun AuthScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.Security,
-                            contentDescription = "Verified 18+",
+                            contentDescription = "18+ Adult Community",
                             tint = GoldAccent,
                             modifier = Modifier.size(20.dp)
                         )
@@ -574,7 +574,7 @@ fun AuthScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Real Filipino members, end-to-end user isolation, private audio/video calls, and zero fake accounts. All users must be 18 years of age or older.",
+                        text = "Genuine 18+ global members, strict account privacy, free audio/video calls, and community safety tools. All users must be 18 years of age or older.",
                         color = TextMuted,
                         fontSize = 12.sp,
                         lineHeight = 16.sp

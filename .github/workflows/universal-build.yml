@@ -32,7 +32,7 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Validate JSON, XML, YAML, and AdMob files
+      - name: Validate JSON, XML, YAML, Policy & AdMob files
         run: |
           python3 - <<'PY'
           import json, os, sys, xml.etree.ElementTree as ET
@@ -41,11 +41,18 @@ jobs:
                   json.load(f)
           for xf in ("sitemap.xml", "app/src/main/res/values/strings.xml", "app/src/main/AndroidManifest.xml"):
               ET.parse(xf)
-          for req in ("app-ads.txt", "robots.txt", "index.html", "autodeployer.yml"):
+          for req in ("app-ads.txt", "robots.txt", "index.html", "privacy-policy.html", "terms.html", ".nojekyll", "autodeployer.yml"):
               if not os.path.isfile(req):
                   print(f"ERROR: Missing required file {req}", file=sys.stderr)
                   sys.exit(1)
-          print("Validated JSON, XML, and required repository metadata.")
+          for root_dir, _, files in os.walk("app/src/main"):
+              for fn in files:
+                  if fn.endswith((".kt", ".java", ".xml")):
+                      fp = os.path.join(root_dir, fn)
+                      if "3940256099942544" in open(fp, encoding="utf-8", errors="ignore").read():
+                          print(f"ERROR: Test AdMob ID detected in {fp}", file=sys.stderr)
+                          sys.exit(1)
+          print("Validated JSON, XML, policy docs, live AdMob config, and required repository metadata.")
           PY
 
       - name: Run Admin Tools Security Tests

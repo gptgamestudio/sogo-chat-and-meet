@@ -125,4 +125,12 @@ class AdMobManagerTest {
         assertFalse(manager2.spendRewardCredit(1))
         assertEquals(0, manager2.rewardCredits.value)
     }
+
+    @Test
+    fun bannerUnitId_matchesLiveProductionUnitAndExcludesTestIds() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = AdMobManager(context, isDebug = false)
+        assertEquals(AdMobConfig.PROD_BANNER_UNIT_ID, manager.bannerUnitId)
+        assertFalse(manager.bannerUnitId.contains("3940256099942544"))
+    }
 }

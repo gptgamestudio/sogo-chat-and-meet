@@ -1,0 +1,73 @@
+name: Deploy SOGO GitHub Pages
+
+on:
+  push:
+    branches: [ main, master ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Assemble Clean Static GitHub Pages Artifact
+        env:
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          mkdir -p _site/docs/images _site/app/src/main/res/drawable
+          cp .nojekyll index.html privacy-policy.html terms.html app-ads.txt robots.txt sitemap.xml _site/
+          cp -r docs/images/* _site/docs/images/
+          cp app/src/main/res/drawable/ic_sogo_launcher.png _site/app/src/main/res/drawable/
+
+          python3 - <<'PY'
+          import json, os, shutil, urllib.request
+
+          repo = os.environ.get("REPO_SLUG", "gptgamestudio/sogo-chat-and-meet")
+          release_meta_url = f"https://github.com/{repo}/releases/latest/download/app-update.json"
+          dest = "_site/app-update.json"
+          loaded = False
+          try:
+              req = urllib.request.Request(
+                  release_meta_url,
+                  headers={"User-Agent": "SogoPagesDeployer/1.0", "Accept": "application/json"},
+              )
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  if resp.status == 200:
+                      raw = resp.read().decode("utf-8")
+                      parsed = json.loads(raw)
+                      if parsed.get("applicationId") == "com.sogo.chatandmeet":
+                          with open(dest, "w", encoding="utf-8") as f:
+                              json.dump(parsed, f, indent=2)
+                              f.write("\n")
+                          loaded = True
+                          print(f"Synced live release app-update.json (version {parsed.get('versionName')}).")
+          except Exception as exc:
+              print(f"Notice: Using repository app-update.json fallback ({exc}).")
+
+          if not loaded:
+              shutil.copyfile("app-update.json", dest)
+          PY
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

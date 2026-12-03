@@ -1,16 +1,27 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.ads.AdMobConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
-class ExampleUnitTest {
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
-  }
+class SogoProductionConfigTest {
+
+    @Test
+    fun adMobProductionIds_areValidAndExcludeGoogleTestIds() {
+        val allIds = listOf(
+            AdMobConfig.PROD_APP_ID,
+            AdMobConfig.PROD_INTERSTITIAL_PRIMARY_UNIT_ID,
+            AdMobConfig.PROD_INTERSTITIAL_SECONDARY_UNIT_ID,
+            AdMobConfig.PROD_REWARDED_UNIT_ID,
+            AdMobConfig.PROD_BANNER_UNIT_ID
+        )
+
+        assertTrue(AdMobConfig.PROD_APP_ID.startsWith("ca-app-pub-9786472984542330~"))
+        assertEquals(5, allIds.distinct().size)
+        allIds.forEach { id ->
+            assertFalse("Production config must never contain Google test ID", id.contains("3940256099942544"))
+        }
+    }
 }

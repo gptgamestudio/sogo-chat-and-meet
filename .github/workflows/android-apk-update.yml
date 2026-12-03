@@ -94,6 +94,39 @@ jobs:
           gradle-version: '9.3.1'
           cache-provider: 'basic'
 
+      - name: Verify Live Production AdMob Configuration (Zero Test IDs)
+        run: |
+          python3 - <<'PY'
+          import os, sys, xml.etree.ElementTree as ET
+
+          test_pub = "3940256099942544"
+          for root_dir, _, files in os.walk("app/src/main"):
+              for fn in files:
+                  fp = os.path.join(root_dir, fn)
+                  if fn.endswith((".kt", ".java", ".xml")):
+                      content = open(fp, encoding="utf-8", errors="ignore").read()
+                      if test_pub in content:
+                          print(f"ERROR: Google AdMob test ID found in production source: {fp}", file=sys.stderr)
+                          sys.exit(1)
+
+          strings = {
+              e.attrib.get("name"): (e.text or "").strip()
+              for e in ET.parse("app/src/main/res/values/strings.xml").getroot().findall("string")
+          }
+          expected = {
+              "admob_app_id": "ca-app-pub-9786472984542330~4017093946",
+              "admob_interstitial_primary_unit_id": "ca-app-pub-9786472984542330/7764767269",
+              "admob_interstitial_secondary_unit_id": "ca-app-pub-9786472984542330/2624296233",
+              "admob_rewarded_unit_id": "ca-app-pub-9786472984542330/7930474134",
+              "admob_banner_unit_id": "ca-app-pub-9786472984542330/7035475658",
+          }
+          for key, val in expected.items():
+              if strings.get(key) != val:
+                  print(f"ERROR: {key} mismatch in strings.xml", file=sys.stderr)
+                  sys.exit(1)
+          print("Verified live AdMob production configuration.")
+          PY
+
       - name: Run Full Non-Emulator Android Unit Tests
         run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain
 
@@ -136,6 +169,7 @@ jobs:
         env:
           HAS_RELEASE: ${{ steps.keystore.outputs.has_release }}
           GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
@@ -150,7 +184,9 @@ jobs:
           apk_bytes = open("SOGO-CHAT-AND-MEET.apk", "rb").read()
           sha256 = hashlib.sha256(apk_bytes).hexdigest()
           has_release = os.environ.get("HAS_RELEASE") == "true"
-          tag = os.environ.get("GITHUB_REF_NAME", "latest")
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          tag = ref_name if ref.startswith("refs/tags/v") and ref_name else "latest"
 
           meta = {
               "applicationId": "com.sogo.chatandmeet",

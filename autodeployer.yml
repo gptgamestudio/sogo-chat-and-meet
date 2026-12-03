@@ -12,8 +12,8 @@ project:
   min_sdk: 24
   target_sdk: 36
   compile_sdk: "36.1"
-  version_code: 1
-  version_name: "1.0"
+  version_code: 2
+  version_name: "2.0.0"
 
 firebase:
   project_id: "gen-lang-client-0431487205"
@@ -39,6 +39,7 @@ ci_cd:
     - ".github/workflows/universal-build.yml"
     - ".github/workflows/publish-apk.yml"
     - ".github/workflows/android-apk-update.yml"
+    - ".github/workflows/deploy-pages.yml"
 
 distribution:
   primary_channel: "github-releases"
@@ -52,6 +53,9 @@ distribution:
   github_pages:
     enabled: true
     landing_page: "index.html"
+    privacy_policy: "privacy-policy.html"
+    terms_of_service: "terms.html"
+    app_ads_txt: "app-ads.txt"
     url: "https://gptgamestudio.github.io/sogo-chat-and-meet/"
   google_play:
     enabled_when_configured: false

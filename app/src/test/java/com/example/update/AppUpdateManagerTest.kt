@@ -137,4 +137,39 @@ class AppUpdateManagerTest {
         assertTrue(state is AppUpdateCheckState.UpdateAvailable)
         assertEquals("1.1", (state as AppUpdateCheckState.UpdateAvailable).info.versionName)
     }
+
+    @Test
+    fun checkForUpdate_fallsBackToGitHubPagesMetadataWhenReleaseDownloadFails() = runTest {
+        val requestedUrls = mutableListOf<String>()
+        val manager = AppUpdateManager(
+            context = context,
+            metadataFetcher = { url ->
+                requestedUrls += url
+                if (url.contains("/releases/latest/download/")) {
+                    error("transient release redirect timeout")
+                }
+                """
+                {
+                  "applicationId": "com.sogo.chatandmeet",
+                  "versionCode": 3,
+                  "versionName": "2.1.0",
+                  "apkSizeBytes": 28311552,
+                  "apkUrl": "https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk",
+                  "releaseTag": "latest",
+                  "releasePublished": true
+                }
+                """.trimIndent()
+            },
+            currentVersionCode = 2,
+            currentVersionName = "2.0.0"
+        )
+
+        manager.checkForUpdate(manual = true)
+
+        assertEquals(2, requestedUrls.size)
+        assertTrue(requestedUrls[1] == AppUpdateManager.GITHUB_PAGES_METADATA_URL)
+        val state = manager.state.value
+        assertTrue(state is AppUpdateCheckState.UpdateAvailable)
+        assertEquals("2.1.0", (state as AppUpdateCheckState.UpdateAvailable).info.versionName)
+    }
 }

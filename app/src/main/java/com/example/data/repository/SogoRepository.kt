@@ -3036,6 +3036,42 @@ class SogoRepository(
                 try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
 
+            val ownStories = try {
+                db.collection("stories").whereEqualTo("authorId", uid).get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownStories?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            val ownGroupMemberships = try {
+                db.collection("community_group_members").whereEqualTo("userId", uid).get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownGroupMemberships?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            val ownProfileVisits = try {
+                db.collection("profile_visits").whereEqualTo("visitorId", uid).get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownProfileVisits?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
+            val ownDatingMatches = try {
+                db.collection("dating_matches").whereArrayContains("participantUids", uid).get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            ownDatingMatches?.documents?.forEach { doc ->
+                try { doc.reference.delete().await() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+
             try {
                 db.collection("users").document(uid)
                     .collection("private_profile").document("settings")

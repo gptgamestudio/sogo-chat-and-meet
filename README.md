@@ -4,17 +4,17 @@
 
 # SOGO CHAT AND MEET
 
-**Private 18+ Social Discovery, Free Video Calls, Everyday Activities & Real-Time Chat for Android**
+**Global 18+ Social Connection Platform — Stories, Community Groups, Worldwide Discovery, Free WebRTC Voice/Video Calls, AI Translation &amp; Private Chat**
 
-*Matte Obsidian • Royal Burgundy • Champagne Gold*
+*Dark Obsidian &amp; Gold • Warm Daylight • Android 7.0+ (API 24+)*
 
 [![Download APK](https://img.shields.io/badge/Download-SOGO--CHAT--AND--MEET.apk-2EE59D?style=for-the-badge&logo=android&logoColor=0F0E11)](../../releases/latest/download/SOGO-CHAT-AND-MEET.apk)
 [![All Releases](https://img.shields.io/badge/GitHub-Releases-D4AF37?style=for-the-badge&logo=github&logoColor=0F0E11)](../../releases)
 [![Official Site](https://img.shields.io/badge/Website-GitHub%20Pages-6D1226?style=for-the-badge&logo=googlechrome&logoColor=D4AF37)](https://gptgamestudio.github.io/sogo-chat-and-meet/)
 
 [![Platform](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-6D1226?style=for-the-badge&logo=android&logoColor=D4AF37)](https://developer.android.com)
-[![Age Rating](https://img.shields.io/badge/Community-18%2B%20Adults%20Only-17151B?style=for-the-badge&labelColor=D4AF37)](https://support.google.com/googleplay/android-developer)
-[![Auth](https://img.shields.io/badge/Sign--In-Google%20One--Tap-6D1226?style=for-the-badge&logo=google&logoColor=white)](https://firebase.google.com)
+[![Age Rating](https://img.shields.io/badge/Community-18%2B%20Adults%20Only-17151B?style=for-the-badge&labelColor=D4AF37)](https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html)
+[![Privacy Policy](https://img.shields.io/badge/Policy-Privacy%20%26%20Safety-6D1226?style=for-the-badge&logo=googledocs&logoColor=white)](https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html)
 
 <br />
 
@@ -24,87 +24,54 @@
 
 ---
 
-## Direct Android APK Download
+## Official Hosting, APK Download &amp; Policies
 
-- **Official Guide & Landing Page:** [https://gptgamestudio.github.io/sogo-chat-and-meet/](https://gptgamestudio.github.io/sogo-chat-and-meet/)
-- **Direct APK Link (Latest Build):** [`SOGO-CHAT-AND-MEET.apk`](https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk)
-- **Releases Page:** [GitHub Releases](https://github.com/gptgamestudio/sogo-chat-and-meet/releases)
-- **Workflow Artifacts (CI Builds):** [Publish SOGO Android APK Release](https://github.com/gptgamestudio/sogo-chat-and-meet/actions/workflows/publish-apk.yml)
+- **Official Website (GitHub Pages):** [https://gptgamestudio.github.io/sogo-chat-and-meet/](https://gptgamestudio.github.io/sogo-chat-and-meet/)
+- **Direct APK Link (Latest Release):** [`SOGO-CHAT-AND-MEET.apk`](https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk)
+- **Update Manifest (`app-update.json`):** [GitHub Releases `app-update.json`](https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/app-update.json) | [GitHub Pages Mirror](https://gptgamestudio.github.io/sogo-chat-and-meet/app-update.json)
+- **Privacy Policy:** [https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html](https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html)
+- **Terms &amp; Safety Policy:** [https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html](https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html)
+- **AdMob `app-ads.txt`:** [https://gptgamestudio.github.io/sogo-chat-and-meet/app-ads.txt](https://gptgamestudio.github.io/sogo-chat-and-meet/app-ads.txt) (`pub-9786472984542330`)
 
-> **Paalala sa Auto-Build:** Tuwing may push sa `main` branch, awtomatikong binubuo ng `.github/workflows/publish-apk.yml` ang **`SOGO-CHAT-AND-MEET.apk`**, ina-upload ito bilang Workflow Artifact, at awtomatikong ina-update ang **`latest` Release** (`https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk`).
-
----
-
-## Ano ang SOGO CHAT AND MEET?
-
-Ang **SOGO CHAT AND MEET** ay isang modernong Android social discovery, free video calling, everyday activities community, at one-on-one private chat app na ginawa para sa mga **18+ verified adults** sa Pilipinas at sa buong mundo. Idinisenyo ito sa malinis at marangyang **Dark Burgundy & Champagne Gold** interface na mabilis, magaan, at may kumpletong privacy controls.
-
-### Mga Pangunahing Features
-- **One-Tap Google Sign-In:** Mabilis at ligtas na pag-login gamit ang iyong Google account—hindi na kailangan gumawa ng bagong password.
-- **18+ Age-Verified Onboarding:** May automatic birthday validation para siguradong 18 years old pataas lang ang maaaring sumali.
-- **Live Member Discovery, Online Strip & Add Friend:** Makikita agad kung sino ang **Online Now** sa quick strip at feed; puwedeng mag-**Add Friend**, mag-filter ayon sa **Friends**, **Gender**, **Location** (*Philippines 🇵🇭* o *Overseas 🌏*), at **Age Range** (*18–24, 25–34, 35+*), o mag-search gamit ang pangalan, lungsod, at hobbies.
-- **Free 1-on-1 Video & Voice Calling:** Bukas at libre para sa lahat ng members—direktang peer-to-peer WebRTC audio/video calling na may mute, speaker, camera switch, at live call controls.
-- **Everyday Activities Community Feed:** Lahat ng users ay puwedeng mag-post ng araw-araw na updates at mood tags, at mag-react gamit ang **👍 Like**, **❤️ Heart**, at kumpletong **All Emojis** picker.
-- **Private 1-on-1 Chat, Emoji Picker & Reactions:** Real-time messaging na may *Sent (✓)* at *Read (✓✓)* checkmarks, built-in **Emoji Picker Drawer**, Pinoy quick greeting stickers, at interactive emoji reactions sa bawat message bubble.
-- **User-Only Dashboard Settings & Safety Controls:** May instant **Block Member**, **Report Member**, Online/Offline visibility toggle, personal dashboard layout toggles, Profile Editor, at permanent **Delete Account** option. Ang app updates at configuration ay owner-managed lamang.
+> **Automated GitHub Releases &amp; Pages Deployment:** On pushes to `main` or `v*` tags, `.github/workflows/publish-apk.yml` builds `SOGO-CHAT-AND-MEET.apk`, generates SHA-256 metadata in `app-update.json`, and publishes to `releases/latest`. `.github/workflows/deploy-pages.yml` automatically publishes the landing site, Privacy Policy, Terms, `app-ads.txt`, sitemap, and live `app-update.json` to GitHub Pages.
 
 ---
 
-## App Photos & Screen Previews
+## Global Platform Features (v2.0.0)
+
+- **Global Home Dashboard:** Online Friends bar, 24-hour Stories strip, Recommended Friends, Recent Conversations, Community Feed, and Notifications Center.
+- **Worldwide Discovery:** Filter online, active, and new members globally by country, spoken language, interests, age range, and search query.
+- **Friends &amp; Community:** Friend requests, followers/following, favorite friends, rich posts (text, photos, reactions, replies, reposts), and Community Groups.
+- **Enhanced Real-Time Messaging:** Message requests, conversation search, message replies, emoji reactions, typing indicators, read receipts, unread counts, and optional AI message translation.
+- **WebRTC Voice &amp; Video Calls:** Free 1-on-1 real-time calling with live call controls and incoming call signaling.
+- **Complete Profiles &amp; Safety:** Profile &amp; cover photos, about me, interests, spoken languages, country, light/dark themes, privacy controls, block/report tools, and full account deletion.
+- **Live Production Google AdMob Ads:** Verified publisher configuration (`ca-app-pub-9786472984542330~4017093946`) across banner, primary/secondary interstitials, and rewarded units with zero test IDs.
+
+---
+
+## App Photos &amp; Screen Previews
 
 <div align="center">
 
-| Live Social Discovery Feed | Private One-on-One Chat |
+| Global Discovery &amp; Feed | Private One-on-One Chat |
 | :---: | :---: |
 | <img src="docs/images/sogo-discovery-dashboard.jpg" alt="SOGO CHAT AND MEET Discovery Dashboard" width="340" /> | <img src="docs/images/sogo-private-chat.jpg" alt="SOGO CHAT AND MEET Private Chat" width="340" /> |
-| *Live online strip, 18+ verified badges, Add Friend, Free Video Call, Everyday Activities, at Chat Now.* | *Clean dark-mode chat bubbles, gold read receipts, Emoji Drawer, message reactions, at safety controls.* |
 
 </div>
 
 ---
 
-## Paano Gamitin ang App (Step-by-Step Guide)
+## Security &amp; Repository Operations
 
-### Step 1: Mag-Sign In Gamit ang Google
-Buksan ang **SOGO CHAT AND MEET** at pindutin ang **Sign In with Google**. Piliin ang Google account na nais mong gamitin para awtomatikong ma-verify ang iyong login.
-
-### Step 2: Kumpletuhin ang Iyong 18+ Profile
-Sa unang pagbukas, ilagay ang iyong basic profile details:
-1. **Display Name** at **Birthday** *(kinakailangang 18+ taong gulang pataas)*.
-2. **Gender**, **Country**, at **City** (hal. Manila, Quezon City, Cebu, o Overseas).
-3. **Personality** vibe, **Interests**, at maikling **About Me** bio.
-4. Pindutin ang **Complete Profile** para makapasok sa dashboard.
-
-### Step 3: Maghanap, Mag-Add Friend, o Tumawag nang Libre
-Sa **Main Dashboard**, makikita mo ang bilang ng mga online members sa itaas:
-- Gamitin ang **Search bar** at **Filter Chips** (*Online Now*, *Friends*, *Women / Men / Non-Binary*, *Philippines / Overseas*, *18–24 / 25–34 / 35+*).
-- Piliin sa bawat member card kung mag-**Add Friend**, **Video Free** (libreng video call), o **Chat Now**.
-- Lumipat sa **Activities** tab para mag-post ng iyong daily update o mag-react gamit ang **👍 Like**, **❤️ Heart**, at **All Emojis**.
-
-### Step 4: Private Chat & Emojis
-- Sa **Member Profile** tab, makikita ang buong bio, personality, at interests, plus **Free Video Call** at **Chat Now**.
-- Sa **Private Chat** tab, gamitin ang **😊 Emoji Picker Drawer**, quick Pinoy stickers, at mag-tap ng kahit anong message bubble para mag-react gamit ang emojis.
-
-### Step 5: Personal Dashboard Settings & Safety
-Buksan ang **Options Menu (`⋮`)** sa kanang itaas ng Dashboard:
-- **Edit My Profile** at **Set Status: Online / Offline**.
-- **Online Strip: Shown / Hidden** at **Activities Highlight: Shown / Hidden**.
-- **Support SOGO • Watch Ad (+1 ⭐)**, **Delete Account**, at **Sign Out**.
-- Gamitin ang **Report Member** o **Block Member** sa loob ng profile/chat para sa agarang proteksyon.
-
----
-
-## Paano I-Install ang APK sa Android
-
-1. I-download ang pinakabagong **[`SOGO-CHAT-AND-MEET.apk`](../../releases/latest/download/SOGO-CHAT-AND-MEET.apk)** mula sa **Releases** page ng repository na ito.
-2. Sa iyong Android phone (**Android 7.0 Nougat / API 24 o mas bago**), buksan ang downloaded `.apk` file mula sa **Files / Downloads**.
-3. Kung hihingi ng pahintulot ang phone, i-tap ang **Settings** → i-enable ang **Allow from this source** (*Install unknown apps*), pagkatapos ay i-tap ang **Install**.
-4. Buksan ang **SOGO CHAT AND MEET** mula sa iyong home screen at mag-sign in gamit ang Google.
+- **Firebase Rules Verification:** `npm run test:rules` (Firestore &amp; Storage rules tests)
+- **Android Unit Tests:** `gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain`
+- **Admin Security Tests:** `node --test admin-tools/owner-security.test.js`
+- **Firestore Production Rules Deploy (Spark-safe):** `firebase deploy --only firestore:rules --project gen-lang-client-0431487205`
 
 ---
 
 <div align="center">
 
-**Package ID:** `com.sogo.chatandmeet` • **Minimum Android:** 7.0 (API 24) • **18+ Community Guidelines Enforced**
+**Package ID:** `com.sogo.chatandmeet` • **Minimum Android:** 7.0 (API 24) • **18+ Community Standards Enforced** • **Support:** `gptgamestudioph@gmail.com`
 
 </div>
