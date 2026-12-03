@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HeartBroken
 import androidx.compose.material.icons.filled.Videocam
@@ -40,7 +38,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -65,17 +63,9 @@ import com.example.data.model.UserProfile
 import com.example.ui.common.CountryFlagHelper
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.theme.AlertRed
-import com.example.ui.theme.BurgundyPrimary
-import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackCard
-import com.example.ui.theme.MatteBlackSurface
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextWhite
 
 @Composable
 fun MatchesTabContent(
@@ -88,6 +78,8 @@ fun MatchesTabContent(
     onBlockMember: (UserProfile) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val currentUid = uiState.currentUserProfile?.userId
     var subTab by remember { mutableIntStateOf(0) }
     var pendingUnmatch by remember { mutableStateOf<Pair<DatingMatchRecord, UserProfile?>?>(null) }
@@ -101,11 +93,11 @@ fun MatchesTabContent(
     pendingUnmatch?.let { (match, partner) ->
         AlertDialog(
             onDismissRequest = { pendingUnmatch = null },
-            title = { Text("Unmatch ${partner?.displayName ?: "Member"}?", color = TextWhite, fontWeight = FontWeight.Bold) },
+            title = { Text("Unmatch ${partner?.displayName ?: "Member"}?", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "Removing this mutual match updates your Matches list and restricts Calls if their privacy is set to Friends & Matches Only.",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 13.sp
                 )
             },
@@ -117,15 +109,15 @@ fun MatchesTabContent(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AlertRed)
                 ) {
-                    Text("Unmatch", color = TextWhite, fontWeight = FontWeight.Bold)
+                    Text("Unmatch", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingUnmatch = null }) {
-                    Text("Cancel", color = GoldLight)
+                    Text("Cancel", color = accentHeader)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
@@ -144,14 +136,24 @@ fun MatchesTabContent(
                 selected = subTab == 0,
                 onClick = { subTab = 0 },
                 label = { Text("Mutual Matches (${uiState.datingMatches.size})") },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = palette.burgundy,
+                    selectedLabelColor = GoldLight,
+                    containerColor = palette.surfaceVariant,
+                    labelColor = palette.textPrimary
+                ),
                 modifier = Modifier.testTag("matches_subtab_mutual")
             )
             FilterChip(
                 selected = subTab == 1,
                 onClick = { subTab = 1 },
                 label = { Text("Friends (${friendMembers.size})") },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = palette.burgundy,
+                    selectedLabelColor = GoldLight,
+                    containerColor = palette.surfaceVariant,
+                    labelColor = palette.textPrimary
+                ),
                 modifier = Modifier.testTag("matches_subtab_friends")
             )
         }
@@ -178,8 +180,8 @@ fun MatchesTabContent(
 
                         Card(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                            border = BorderStroke(1.dp, OutlineGold),
+                            colors = CardDefaults.cardColors(containerColor = palette.card),
+                            border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.7f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -201,7 +203,7 @@ fun MatchesTabContent(
                                                 text = partner?.let {
                                                     if (it.hideAge) it.displayName else "${it.displayName}, ${it.age}"
                                                 } ?: "Matched Member",
-                                                color = TextWhite,
+                                                color = palette.textPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
@@ -218,7 +220,7 @@ fun MatchesTabContent(
                                             } else {
                                                 "Matched ${MemberPresenceFormatter.formatRelativeTimeShort(match.createdAt)}"
                                             },
-                                            color = TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -229,7 +231,7 @@ fun MatchesTabContent(
                                         Icon(
                                             imageVector = Icons.Default.HeartBroken,
                                             contentDescription = "Unmatch",
-                                            tint = TextMuted
+                                            tint = palette.textMuted
                                         )
                                     }
                                     if (partner != null) {
@@ -250,7 +252,7 @@ fun MatchesTabContent(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = { onSelectMember(partner) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
+                                            colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy),
                                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                         ) {
                                             Icon(imageVector = Icons.Default.Chat, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
@@ -259,10 +261,10 @@ fun MatchesTabContent(
                                         }
                                         OutlinedButton(
                                             onClick = { onStartAudioCall(partner) },
-                                            border = BorderStroke(1.dp, OutlineGold),
+                                            border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.7f)),
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
-                                            Icon(imageVector = Icons.Default.Call, contentDescription = "Voice Call", tint = GoldLight, modifier = Modifier.size(16.dp))
+                                            Icon(imageVector = Icons.Default.Call, contentDescription = "Voice Call", tint = accentHeader, modifier = Modifier.size(16.dp))
                                         }
                                         OutlinedButton(
                                             onClick = { onStartVideoCall(partner) },
@@ -291,8 +293,8 @@ fun MatchesTabContent(
                         val isOnline = !friend.hideOnlineStatus && MemberPresenceFormatter.isEffectivelyOnline(friend)
                         Card(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                            border = BorderStroke(1.dp, OutlineSubtle),
+                            colors = CardDefaults.cardColors(containerColor = palette.card),
+                            border = BorderStroke(1.dp, palette.outline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -307,13 +309,13 @@ fun MatchesTabContent(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = if (friend.hideAge) friend.displayName else "${friend.displayName}, ${friend.age}",
-                                            color = TextWhite,
+                                            color = palette.textPrimary,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = if (friend.hideLocation) friend.gender else CountryFlagHelper.formatCountryWithFlag(friend.country, friend.city),
-                                            color = TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -321,13 +323,13 @@ fun MatchesTabContent(
                                         onClick = { onUnfriend(friend.userId) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text("Unfriend", color = TextMuted, fontSize = 11.sp)
+                                        Text("Unfriend", color = palette.textMuted, fontSize = 11.sp)
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = { onSelectMember(friend) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy),
                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
                                         Icon(imageVector = Icons.Default.Chat, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
@@ -336,10 +338,10 @@ fun MatchesTabContent(
                                     }
                                     OutlinedButton(
                                         onClick = { onStartAudioCall(friend) },
-                                        border = BorderStroke(1.dp, OutlineGold),
+                                        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.7f)),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Call, contentDescription = "Voice Call", tint = GoldLight, modifier = Modifier.size(16.dp))
+                                        Icon(imageVector = Icons.Default.Call, contentDescription = "Voice Call", tint = accentHeader, modifier = Modifier.size(16.dp))
                                     }
                                     OutlinedButton(
                                         onClick = { onStartVideoCall(friend) },
@@ -360,12 +362,13 @@ fun MatchesTabContent(
 
 @Composable
 private fun ConnectionAvatar(name: String, photoUrl: String?, isOnline: Boolean) {
+    val palette = LocalSogoPalette.current
     Box(modifier = Modifier.size(50.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(BurgundyPrimary),
+                .background(palette.burgundy),
             contentAlignment = Alignment.Center
         ) {
             if (!photoUrl.isNullOrBlank()) {
@@ -383,8 +386,8 @@ private fun ConnectionAvatar(name: String, photoUrl: String?, isOnline: Boolean)
             modifier = Modifier
                 .size(13.dp)
                 .clip(CircleShape)
-                .background(if (isOnline) OnlineGreen else TextDim)
-                .border(2.dp, MatteBlackCard, CircleShape)
+                .background(if (isOnline) OnlineGreen else palette.textDim)
+                .border(2.dp, palette.card, CircleShape)
                 .align(Alignment.BottomEnd)
         )
     }
@@ -396,10 +399,12 @@ private fun EmptyConnectionsCard(
     title: String,
     subtitle: String
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-        border = BorderStroke(1.dp, OutlineSubtle),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
+        border = BorderStroke(1.dp, palette.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -407,9 +412,9 @@ private fun EmptyConnectionsCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-            Text(text = title, color = TextWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(text = subtitle, color = TextMuted, fontSize = 12.sp)
+            Icon(imageVector = icon, contentDescription = null, tint = accentHeader, modifier = Modifier.size(36.dp))
+            Text(text = title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(text = subtitle, color = palette.textMuted, fontSize = 12.sp)
         }
     }
 }

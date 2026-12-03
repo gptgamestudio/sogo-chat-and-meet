@@ -1,5 +1,6 @@
 package com.example.ui.dashboard
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,11 +27,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -44,6 +47,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,31 +80,17 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
+import com.example.data.model.CommunityGroup
 import com.example.data.model.UserProfile
 import com.example.ui.common.AllEmojisPickerDialog
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.SogoEmojiCatalog
+import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.theme.AlertRed
-import com.example.ui.theme.BurgundyDark
-import com.example.ui.theme.BurgundyPrimary
-import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackCard
-import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.MatteBlackSurfaceVariant
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextWhite
 
-/**
- * Full real-time Social Activity Feed reading from Firestore `activities` collection,
- * supporting category filtering, toggling Likes (`likes` UID array), emoji reactions,
- * real-time Comments (`activities/{postId}/comments` + `commentIds`), Sharing, Deleting,
- * and Reporting inappropriate posts.
- */
 @Composable
 fun ActivityFeed(
     currentUserProfile: UserProfile?,
@@ -124,8 +115,21 @@ fun ActivityFeed(
     onReportPost: (ActivityPost, String, String?) -> Unit,
     onChatMember: (UserProfile) -> Unit,
     onVideoCallMember: (UserProfile) -> Unit,
+    activitySortMode: String = "LATEST",
+    onSelectSortMode: (String) -> Unit = {},
+    communityGroups: List<CommunityGroup> = emptyList(),
+    myGroupIds: Set<String> = emptySet(),
+    selectedGroupId: String? = null,
+    onSelectGroup: (String?) -> Unit = {},
+    onToggleGroupMembership: (String) -> Unit = {},
+    onOpenCreateGroup: () -> Unit = {},
+    onReplyToComment: (String, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val strings = LocalSogoStrings.current
+    val context = LocalContext.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     var pendingReportPost by remember { mutableStateOf<ActivityPost?>(null) }
 
     pendingReportPost?.let { flaggedPost ->
@@ -148,6 +152,9 @@ fun ActivityFeed(
             onAddComment = { text, clearFn ->
                 onAddComment(activeCommentsPost.resolvedPostId, text, clearFn)
             },
+            onReplyToComment = { text, parentId, replyToAuthor, clearFn ->
+                onReplyToComment(activeCommentsPost.resolvedPostId, text, parentId, replyToAuthor, clearFn)
+            },
             onDeleteComment = { commentId ->
                 onDeleteComment(activeCommentsPost.resolvedPostId, commentId)
             }
@@ -169,15 +176,15 @@ fun ActivityFeed(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "✨ SOGO ACTIVITIES FEED",
-                        color = GoldLight,
+                        text = "✨ SOGO ${strings.communityFeedTitle.uppercase()}",
+                        color = accentHeader,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp
                     )
                     Text(
                         text = "Real-time daily moments • Like, Comment & Connect",
-                        color = TextMuted,
+                        color = palette.textMuted,
                         fontSize = 11.sp
                     )
                 }
@@ -188,7 +195,7 @@ fun ActivityFeed(
                         .testTag("open_post_creation_sheet_button"),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BurgundyPrimary,
+                        containerColor = palette.burgundy,
                         contentColor = GoldLight
                     )
                 ) {
@@ -200,6 +207,36 @@ fun ActivityFeed(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Create Post", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+
+        // Latest / Trending Sort Switch
+        item(key = "activity_sort_chips") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activitySortMode == "LATEST",
+                    onClick = { onSelectSortMode("LATEST") },
+                    label = { Text("🕒 ${strings.latest}", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("activity_sort_latest"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = palette.burgundy,
+                        selectedLabelColor = GoldLight
+                    )
+                )
+                FilterChip(
+                    selected = activitySortMode == "TRENDING",
+                    onClick = { onSelectSortMode("TRENDING") },
+                    label = { Text("🔥 ${strings.trending}", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("activity_sort_trending"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = palette.burgundy,
+                        selectedLabelColor = GoldLight
+                    )
+                )
             }
         }
 
@@ -225,6 +262,18 @@ fun ActivityFeed(
                     )
                 }
             }
+        }
+
+        // Community Groups Section
+        item(key = "community_groups_row") {
+            CommunityGroupsSection(
+                groups = communityGroups,
+                myGroupIds = myGroupIds,
+                selectedGroupId = selectedGroupId,
+                onSelectGroup = onSelectGroup,
+                onToggleMembership = onToggleGroupMembership,
+                onOpenCreateGroup = onOpenCreateGroup
+            )
         }
 
         item(key = "activity_inline_composer") {
@@ -257,7 +306,19 @@ fun ActivityFeed(
                     onToggleLike = { onToggleLike(post.resolvedPostId) },
                     onToggleReaction = { emoji -> onToggleReaction(post.resolvedPostId, emoji) },
                     onOpenComments = { onOpenComments(post.resolvedPostId) },
-                    onShare = { onSharePost(post.resolvedPostId) },
+                    onShare = {
+                        onSharePost(post.resolvedPostId)
+                        runCatching {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "${post.resolvedAuthorName} on SOGO: ${post.content}"
+                                )
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share SOGO Post"))
+                        }
+                    },
                     onDeletePost = { onDeletePost(post.resolvedPostId) },
                     onReportPost = { pendingReportPost = post },
                     onChatAuthor = onChatMember,
@@ -275,10 +336,11 @@ private fun CategoryFilterChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) BurgundyPrimary else MatteBlackSurfaceVariant,
-        border = BorderStroke(1.dp, if (selected) GoldAccent else OutlineSubtle),
+        color = if (selected) palette.burgundy else palette.surfaceVariant,
+        border = BorderStroke(1.dp, if (selected) palette.gold else palette.outline),
         modifier = Modifier
             .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(18.dp))
@@ -293,7 +355,7 @@ private fun CategoryFilterChip(
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                color = if (selected) GoldLight else TextMuted,
+                color = if (selected) GoldLight else palette.textMuted,
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )
@@ -318,6 +380,8 @@ fun ProActivityPostCard(
     onChatAuthor: (UserProfile) -> Unit,
     onVideoCallAuthor: (UserProfile) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     var showAllEmojisDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -342,8 +406,8 @@ fun ProActivityPostCard(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete Activity Post?", color = TextWhite) },
-            text = { Text("This permanently removes your post from SOGO Activities.", color = TextMuted) },
+            title = { Text("Delete Activity Post?", color = palette.textPrimary) },
+            text = { Text("This permanently removes your post from SOGO Activities.", color = palette.textMuted) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -352,28 +416,27 @@ fun ProActivityPostCard(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AlertRed)
                 ) {
-                    Text("Delete", color = TextWhite)
+                    Text("Delete", color = Color.White)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel", color = TextMuted)
+                    Text("Cancel", color = palette.textMuted)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
     Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-        border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.35f)),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
+        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("activity_post_card_$postId")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Author Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -382,8 +445,8 @@ fun ProActivityPostCard(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(BurgundyPrimary)
-                        .border(1.5.dp, GoldAccent, CircleShape)
+                        .background(palette.burgundy)
+                        .border(1.5.dp, palette.gold, CircleShape)
                         .clickable(enabled = !isOwnPost && authorProfile != null) {
                             authorProfile?.let(onChatAuthor)
                         },
@@ -413,29 +476,34 @@ fun ProActivityPostCard(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (displayUsername.isNotBlank() && !displayUsername.equals(displayAuthor, ignoreCase = true)) {
+                            "@$displayUsername • $displayAuthor"
+                        } else {
+                            displayAuthor
+                        },
+                        color = palette.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            post.authorCountry ?: authorProfile?.country,
+                            timeText
+                        ).joinToString(" • "),
+                        color = palette.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!post.groupName.isNullOrBlank()) {
                         Text(
-                            text = if (displayUsername.isNotBlank() && !displayUsername.equals(displayAuthor, ignoreCase = true)) {
-                                "@$displayUsername • $displayAuthor"
-                            } else {
-                                displayAuthor
-                            },
-                            color = TextWhite,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = listOfNotNull(
-                                post.authorCountry ?: authorProfile?.country,
-                                timeText
-                            ).joinToString(" • "),
-                            color = TextMuted,
-                            fontSize = 11.sp,
+                            text = "👥 ${post.groupName}",
+                            color = accentHeader,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -446,12 +514,12 @@ fun ProActivityPostCard(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = BurgundyDark,
-                    border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.55f))
+                    color = palette.burgundyContainer,
+                    border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.45f))
                 ) {
                     Text(
                         text = "${post.moodEmoji} $displayTag",
-                        color = GoldLight,
+                        color = accentHeader,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -468,7 +536,7 @@ fun ProActivityPostCard(
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Delete activity post",
-                            tint = TextMuted
+                            tint = palette.textMuted
                         )
                     }
                 } else {
@@ -481,7 +549,7 @@ fun ProActivityPostCard(
                         Icon(
                             imageVector = Icons.Default.Flag,
                             contentDescription = "Report activity post",
-                            tint = TextMuted
+                            tint = palette.textMuted
                         )
                     }
                 }
@@ -491,7 +559,7 @@ fun ProActivityPostCard(
 
             Text(
                 text = post.content,
-                color = TextWhite,
+                color = palette.textPrimary,
                 fontSize = 14.sp,
                 lineHeight = 20.sp
             )
@@ -509,7 +577,7 @@ fun ProActivityPostCard(
                         .fillMaxWidth()
                         .height(210.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, OutlineSubtle, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.outline, RoundedCornerShape(16.dp))
                 )
             }
 
@@ -526,8 +594,8 @@ fun ProActivityPostCard(
                         val selectedByMe = myReaction == emoji
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (selectedByMe) BurgundyPrimary else MatteBlackSurfaceVariant,
-                            border = BorderStroke(1.dp, if (selectedByMe) GoldAccent else OutlineSubtle),
+                            color = if (selectedByMe) palette.burgundy else palette.surfaceVariant,
+                            border = BorderStroke(1.dp, if (selectedByMe) palette.gold else palette.outline),
                             modifier = Modifier
                                 .heightIn(min = 32.dp)
                                 .clip(RoundedCornerShape(14.dp))
@@ -541,7 +609,7 @@ fun ProActivityPostCard(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "$count",
-                                    color = if (selectedByMe) GoldLight else TextWhite,
+                                    color = if (selectedByMe) GoldLight else palette.textPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -552,10 +620,9 @@ fun ProActivityPostCard(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.45f))
+            HorizontalDivider(color = palette.outline.copy(alpha = 0.45f))
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Primary Social Interaction Bar: Like (likes[] toggle), Comments (comments subcollection), Share, Emoji React
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -565,8 +632,8 @@ fun ProActivityPostCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (isLikedByMe) BurgundyPrimary else MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, if (isLikedByMe) GoldLight else OutlineSubtle),
+                    color = if (isLikedByMe) palette.burgundy else palette.surfaceVariant,
+                    border = BorderStroke(1.dp, if (isLikedByMe) palette.gold else palette.outline),
                     modifier = Modifier
                         .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(16.dp))
@@ -580,13 +647,13 @@ fun ProActivityPostCard(
                         Icon(
                             imageVector = if (isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = if (isLikedByMe) "Unlike post" else "Like post",
-                            tint = if (isLikedByMe) GoldLight else TextMuted,
+                            tint = if (isLikedByMe) GoldLight else palette.textMuted,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = if (likeCount > 0) "Like ($likeCount)" else "Like",
-                            color = if (isLikedByMe) GoldLight else TextWhite,
+                            color = if (isLikedByMe) GoldLight else palette.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -595,8 +662,8 @@ fun ProActivityPostCard(
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, OutlineSubtle),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.outline),
                     modifier = Modifier
                         .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(16.dp))
@@ -611,7 +678,7 @@ fun ProActivityPostCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Heart",
-                            color = if (myReaction == "❤️") GoldLight else TextWhite,
+                            color = if (myReaction == "❤️") accentHeader else palette.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -620,8 +687,8 @@ fun ProActivityPostCard(
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, OutlineSubtle),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.outline),
                     modifier = Modifier
                         .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(16.dp))
@@ -635,13 +702,13 @@ fun ProActivityPostCard(
                         Icon(
                             imageVector = Icons.Default.ChatBubbleOutline,
                             contentDescription = "Comments",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = if (totalComments > 0) "Comments ($totalComments)" else "Comment",
-                            color = TextWhite,
+                            color = palette.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -650,8 +717,8 @@ fun ProActivityPostCard(
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, OutlineSubtle),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.outline),
                     modifier = Modifier
                         .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(16.dp))
@@ -665,14 +732,14 @@ fun ProActivityPostCard(
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = "Share activity",
-                            tint = TextMuted,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(15.dp)
                         )
                         if (post.shareCount > 0L) {
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "${post.shareCount}",
-                                color = TextMuted,
+                                color = palette.textMuted,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -682,8 +749,8 @@ fun ProActivityPostCard(
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(16.dp))
@@ -697,7 +764,7 @@ fun ProActivityPostCard(
                         Icon(
                             imageVector = Icons.Default.AddReaction,
                             contentDescription = "More emojis",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -716,16 +783,16 @@ fun ProActivityPostCard(
                             .weight(1f)
                             .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.6f))
                     ) {
                         Icon(
                             imageVector = Icons.Default.Chat,
                             contentDescription = "Chat with ${authorProfile.displayName}",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Chat Now", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Chat Now", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
 
                     Button(
@@ -762,16 +829,20 @@ private fun ActivityCommentsBottomSheet(
     currentUid: String?,
     onDismiss: () -> Unit,
     onAddComment: (String, () -> Unit) -> Unit,
+    onReplyToComment: (String, String, String, () -> Unit) -> Unit,
     onDeleteComment: (String) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var commentText by remember { mutableStateOf("") }
+    var replyingTo by remember { mutableStateOf<ActivityComment?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MatteBlackSurface,
-        contentColor = TextWhite
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -782,17 +853,17 @@ private fun ActivityCommentsBottomSheet(
         ) {
             Text(
                 text = "Comments on ${post.resolvedAuthorName}'s post",
-                color = GoldLight,
+                color = accentHeader,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = "${post.moodEmoji} ${post.resolvedActivityType} • ${comments.size} replies",
-                color = TextMuted,
+                color = palette.textMuted,
                 fontSize = 11.sp
             )
             Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = OutlineSubtle)
+            HorizontalDivider(color = palette.outline)
 
             LazyColumn(
                 modifier = Modifier
@@ -805,7 +876,7 @@ private fun ActivityCommentsBottomSheet(
                     item {
                         Text(
                             text = "No comments yet. Be the first to say hi!",
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(vertical = 18.dp)
                         )
@@ -814,11 +885,14 @@ private fun ActivityCommentsBottomSheet(
                     items(items = comments, key = { it.commentId }) { comment ->
                         val canDelete = currentUid != null &&
                             (comment.authorId == currentUid || post.resolvedUserId == currentUid)
+                        val isReply = !comment.parentCommentId.isNullOrBlank()
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MatteBlackCard,
-                            border = BorderStroke(1.dp, OutlineSubtle),
-                            modifier = Modifier.fillMaxWidth()
+                            color = palette.card,
+                            border = BorderStroke(1.dp, palette.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = if (isReply) 20.dp else 0.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -830,7 +904,7 @@ private fun ActivityCommentsBottomSheet(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(BurgundyPrimary),
+                                        .background(palette.burgundy),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (!comment.authorPhotoUrl.isNullOrBlank()) {
@@ -853,30 +927,82 @@ private fun ActivityCommentsBottomSheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = comment.authorName,
-                                        color = GoldLight,
+                                        color = accentHeader,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
+                                    if (!comment.replyToAuthorName.isNullOrBlank()) {
+                                        Text(
+                                            text = "Replying to @${comment.replyToAuthorName}",
+                                            color = palette.textMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
                                     Text(
                                         text = comment.content,
-                                        color = TextWhite,
+                                        color = palette.textPrimary,
                                         fontSize = 13.sp
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { replyingTo = comment },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                                        contentDescription = "Reply to comment",
+                                        tint = accentHeader,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                                 if (canDelete) {
                                     IconButton(
                                         onClick = { onDeleteComment(comment.commentId) },
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Delete,
                                             contentDescription = "Delete comment",
-                                            tint = TextMuted,
+                                            tint = palette.textMuted,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (replyingTo != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.burgundyContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Replying to ${replyingTo!!.authorName}",
+                            color = accentHeader,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { replyingTo = null },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Cancel reply",
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                     }
                 }
@@ -890,7 +1016,13 @@ private fun ActivityCommentsBottomSheet(
                 OutlinedTextField(
                     value = commentText,
                     onValueChange = { if (it.length <= 500) commentText = it },
-                    placeholder = { Text("Write a friendly reply...", color = TextDim, fontSize = 13.sp) },
+                    placeholder = {
+                        Text(
+                            text = if (replyingTo != null) "Write a reply to ${replyingTo!!.authorName}..." else "Write a friendly comment...",
+                            color = palette.textDim,
+                            fontSize = 13.sp
+                        )
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -898,24 +1030,32 @@ private fun ActivityCommentsBottomSheet(
                     shape = RoundedCornerShape(22.dp),
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextWhite,
-                        unfocusedTextColor = TextWhite,
-                        focusedBorderColor = GoldAccent,
-                        unfocusedBorderColor = OutlineSubtle,
-                        focusedContainerColor = MatteBlackCard,
-                        unfocusedContainerColor = MatteBlackCard
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.gold,
+                        unfocusedBorderColor = palette.outline,
+                        focusedContainerColor = palette.card,
+                        unfocusedContainerColor = palette.card
                     )
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = CircleShape,
-                    color = if (commentText.isNotBlank()) BurgundyPrimary else MatteBlackSurfaceVariant,
+                    color = if (commentText.isNotBlank()) palette.burgundy else palette.surfaceVariant,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
                         .clickable(enabled = commentText.isNotBlank()) {
                             val toSend = commentText
-                            onAddComment(toSend) { commentText = "" }
+                            val parent = replyingTo
+                            if (parent != null) {
+                                onReplyToComment(toSend, parent.commentId, parent.authorName) {
+                                    commentText = ""
+                                    replyingTo = null
+                                }
+                            } else {
+                                onAddComment(toSend) { commentText = "" }
+                            }
                         }
                         .testTag("activity_comment_submit_button")
                 ) {
@@ -923,7 +1063,7 @@ private fun ActivityCommentsBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Send,
                             contentDescription = "Send Comment",
-                            tint = if (commentText.isNotBlank()) GoldLight else TextDim,
+                            tint = if (commentText.isNotBlank()) GoldLight else palette.textDim,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -939,6 +1079,8 @@ private fun ReportActivityDialog(
     onDismiss: () -> Unit,
     onSubmit: (String, String?) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     var selectedReason by remember { mutableStateOf("Inappropriate content") }
     var details by remember { mutableStateOf("") }
     val reasons = listOf(
@@ -953,7 +1095,7 @@ private fun ReportActivityDialog(
         title = {
             Text(
                 text = "Report ${post.resolvedAuthorName}'s Post",
-                color = TextWhite,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -972,13 +1114,13 @@ private fun ReportActivityDialog(
                         Icon(
                             imageVector = if (selected) Icons.Default.Check else Icons.Default.Flag,
                             contentDescription = null,
-                            tint = if (selected) GoldAccent else TextDim,
+                            tint = if (selected) accentHeader else palette.textDim,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = reason,
-                            color = if (selected) GoldLight else TextWhite,
+                            color = if (selected) accentHeader else palette.textPrimary,
                             fontSize = 13.sp
                         )
                     }
@@ -986,14 +1128,14 @@ private fun ReportActivityDialog(
                 OutlinedTextField(
                     value = details,
                     onValueChange = { if (it.length <= 500) details = it },
-                    placeholder = { Text("Optional details for moderation...", color = TextDim, fontSize = 12.sp) },
+                    placeholder = { Text("Optional details for moderation...", color = palette.textDim, fontSize = 12.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 3,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextWhite,
-                        unfocusedTextColor = TextWhite,
-                        focusedBorderColor = GoldAccent,
-                        unfocusedBorderColor = OutlineSubtle
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.gold,
+                        unfocusedBorderColor = palette.outline
                     )
                 )
             }
@@ -1003,14 +1145,14 @@ private fun ReportActivityDialog(
                 onClick = { onSubmit(selectedReason, details.takeIf { it.isNotBlank() }) },
                 colors = ButtonDefaults.buttonColors(containerColor = AlertRed)
             ) {
-                Text("Submit Report", color = TextWhite, fontWeight = FontWeight.Bold)
+                Text("Submit Report", color = Color.White, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextMuted)
+                Text("Cancel", color = palette.textMuted)
             }
         },
-        containerColor = MatteBlackSurface
+        containerColor = palette.surface
     )
 }

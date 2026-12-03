@@ -3,6 +3,7 @@ package com.example.ui.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +33,10 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,7 +79,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.UserProfile
+import com.example.ui.localization.SOGO_COMMON_COUNTRIES
+import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
 import com.example.ui.theme.BurgundyDark
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.MatteBlackCard
 import com.example.ui.theme.MatteBlackSurface
 import com.example.ui.theme.OffWhiteText
@@ -246,9 +252,12 @@ fun MemberProfileSetupScreen(
         relationshipStatus: String?,
         lookingFor: String?
     ) -> Unit)? = null,
+    onSaveGlobalLanguages: ((languages: List<String>, preferredLanguage: String) -> Unit)? = null,
     onSignOut: () -> Unit = {},
     onClose: (() -> Unit)? = null
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) PhilippineGold else palette.burgundy
     var displayName by remember(initialProfile?.userId, defaultDisplayName) {
         mutableStateOf((initialProfile?.displayName ?: defaultDisplayName).take(50))
     }
@@ -273,6 +282,14 @@ fun MemberProfileSetupScreen(
     }
     var selectedInterests by remember(initialProfile?.userId) {
         mutableStateOf(initialProfile?.interests ?: listOf("Coffee & Kape", "Travel & Beach"))
+    }
+    var selectedLanguages by remember(initialProfile?.userId) {
+        mutableStateOf(
+            initialProfile?.languages?.takeIf { it.isNotEmpty() } ?: listOf("English")
+        )
+    }
+    var preferredLanguage by remember(initialProfile?.userId) {
+        mutableStateOf(initialProfile?.preferredLanguage?.ifBlank { "en" } ?: "en")
     }
     var localErrorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -380,7 +397,7 @@ fun MemberProfileSetupScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = BurgundyDark)
             )
         },
-        containerColor = Color(0xFF0F0E11)
+        containerColor = if (palette.isDark) Color(0xFF0F0E11) else palette.background
     ) { padding ->
         Column(
             modifier = Modifier
@@ -392,7 +409,7 @@ fun MemberProfileSetupScreen(
         ) {
             // Header Card
             Card(
-                colors = CardDefaults.cardColors(containerColor = MatteBlackSurface),
+                colors = CardDefaults.cardColors(containerColor = palette.surface),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -402,15 +419,15 @@ fun MemberProfileSetupScreen(
                 ) {
                     Text(
                         text = "SOGO CHAT AND MEET",
-                        color = PhilippineGold,
+                        color = accentHeader,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 2.sp
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Exclusive 18+ Filipino Dating & Private Communication",
-                        color = SecondaryMuted,
+                        text = "Global 18+ Social Connection & Private Communication",
+                        color = palette.textMuted,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
@@ -898,14 +915,136 @@ fun MemberProfileSetupScreen(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = PhilippineGold,
                         unfocusedBorderColor = Color.DarkGray,
-                        focusedTextColor = OffWhiteText,
-                        unfocusedTextColor = OffWhiteText,
-                        focusedLabelColor = PhilippineGold,
-                        unfocusedLabelColor = SecondaryMuted
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedLabelColor = accentHeader,
+                        unfocusedLabelColor = palette.textMuted
                     ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Quick Country Presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SOGO_COMMON_COUNTRIES.forEach { presetCountry ->
+                    val selected = country.equals(presetCountry, ignoreCase = true)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { country = presetCountry },
+                        label = { Text(presetCountry, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BurgundyDark,
+                            selectedLabelColor = PhilippineGold,
+                            containerColor = palette.surface,
+                            labelColor = palette.textPrimary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("setup_country_chip_${presetCountry.lowercase().replace(" ", "_")}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Languages Spoken
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        tint = accentHeader,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Languages Spoken",
+                        color = accentHeader,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SOGO_SUPPORTED_LANGUAGES.forEach { lang ->
+                        val isSelected = selectedLanguages.any { it.equals(lang.displayName, ignoreCase = true) }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedLanguages = if (isSelected) {
+                                    (selectedLanguages.filterNot { it.equals(lang.displayName, ignoreCase = true) })
+                                        .ifEmpty { listOf(lang.displayName) }
+                                } else {
+                                    (selectedLanguages + lang.displayName).distinct()
+                                }
+                            },
+                            label = { Text(lang.displayName, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PhilippineGold,
+                                selectedLabelColor = Color.Black,
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("setup_language_chip_${lang.code}")
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Preferred Interface & Translation Language
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Translate,
+                        contentDescription = null,
+                        tint = accentHeader,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Preferred Language & Translation",
+                        color = accentHeader,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SOGO_SUPPORTED_LANGUAGES.forEach { lang ->
+                        val isSelected = preferredLanguage.equals(lang.code, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { preferredLanguage = lang.code },
+                            label = { Text("${lang.nativeName} (${lang.displayName})", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BurgundyDark,
+                                selectedLabelColor = PhilippineGold,
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("setup_pref_lang_chip_${lang.code}")
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -1117,6 +1256,7 @@ fun MemberProfileSetupScreen(
                             onDismissError()
                             val cleanRelationship = relationshipStatus.trim().takeIf { it.isNotBlank() }?.take(40)
                             val cleanLookingFor = lookingFor.trim().takeIf { it.isNotBlank() }?.take(60)
+                            onSaveGlobalLanguages?.invoke(selectedLanguages, preferredLanguage)
                             if (onSaveFullProfile != null) {
                                 onSaveFullProfile(
                                     displayName,

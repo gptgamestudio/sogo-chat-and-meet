@@ -34,6 +34,12 @@
         "callPermission": { "type": "string", "enum": ["EVERYONE", "FRIENDS_AND_MATCHES", "NONE"], "description": "Who may initiate direct audio/video calls" },
         "directCallsEnabled": { "type": "boolean", "description": "Master toggle for incoming direct calls" },
         "datingBioPrompt": { "type": "string", "description": "Optional featured dating icebreaker prompt" },
+        "languages": { "type": "array", "description": "Spoken languages" },
+        "preferredLanguage": { "type": "string", "description": "Preferred UI and translation language code" },
+        "activityStatus": { "type": "string", "description": "Custom live activity status" },
+        "profilePrivacy": { "type": "string", "enum": ["PUBLIC", "FRIENDS_ONLY"] },
+        "storyPrivacy": { "type": "string", "enum": ["PUBLIC", "FRIENDS", "ONLY_ME"] },
+        "messageRequestMode": { "type": "string", "enum": ["EVERYONE", "FRIENDS_AND_MATCHES_DIRECT"] },
         "lastActive": { "type": "string", "format": "date-time", "description": "Timestamp of last presence heartbeat" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Account profile creation time" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last profile update time" }
@@ -77,6 +83,9 @@
         "unreadCountByUid": { "type": "object" },
         "typingByUid": { "type": "object" },
         "hiddenByUid": { "type": "object" },
+        "requestStatus": { "type": "string", "enum": ["NONE", "PENDING", "ACCEPTED", "DECLINED"] },
+        "requestedByUid": { "type": "string" },
+        "requestAcceptedByUid": { "type": "string" },
         "lastMessageTimestamp": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -96,6 +105,9 @@
         "content": { "type": "string" },
         "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "STICKER"] },
         "mediaUrl": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "replyToContent": { "type": "string" },
         "isRead": { "type": "boolean" },
         "reactions": { "type": "object" },
         "isDeleted": { "type": "boolean" },
@@ -172,7 +184,7 @@
         "senderId": { "type": "string" },
         "title": { "type": "string" },
         "body": { "type": "string" },
-        "type": { "type": "string", "enum": ["CHAT_MESSAGE", "PROFILE_VISIT", "PROFILE_LIKE", "FRIEND_REQUEST", "FRIEND_ACCEPTED", "SAY_HI", "DATING_LIKE", "SUPER_LIKE", "MUTUAL_MATCH", "INCOMING_CALL", "ACTIVITY_REACTION", "ACTIVITY_COMMENT", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["CHAT_MESSAGE", "PROFILE_VISIT", "PROFILE_LIKE", "FRIEND_REQUEST", "FRIEND_ACCEPTED", "SAY_HI", "DATING_LIKE", "SUPER_LIKE", "MUTUAL_MATCH", "INCOMING_CALL", "ACTIVITY_REACTION", "ACTIVITY_COMMENT", "NEW_FOLLOWER", "COMMENT_REPLY", "STORY_REPLY", "COMMUNITY_ACTIVITY", "SYSTEM"] },
         "data": { "type": "string" },
         "isRead": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -292,6 +304,8 @@
         "callsEnabled": { "type": "boolean" },
         "friendRequestsEnabled": { "type": "boolean" },
         "activityAlertsEnabled": { "type": "boolean" },
+        "followersEnabled": { "type": "boolean" },
+        "communityActivityEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["prefId", "userId", "updatedAt"]
@@ -365,6 +379,8 @@
         "totalReactions": { "type": "integer" },
         "commentCount": { "type": "integer" },
         "shareCount": { "type": "integer" },
+        "groupId": { "type": "string" },
+        "groupName": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -391,9 +407,62 @@
         "authorName": { "type": "string" },
         "authorPhotoUrl": { "type": "string" },
         "content": { "type": "string" },
+        "parentCommentId": { "type": "string" },
+        "replyToAuthorName": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["commentId", "postId", "authorId", "authorName", "content", "createdAt"]
+    },
+    "StoryRecord": {
+      "title": "StoryRecord",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "authorCountry": { "type": "string" },
+        "text": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "backgroundHex": { "type": "string" },
+        "privacy": { "type": "string", "enum": ["PUBLIC", "FRIENDS", "ONLY_ME"] },
+        "viewerIds": { "type": "array" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "authorId", "authorName", "backgroundHex", "privacy", "viewerIds", "reactions", "createdAt", "expiresAt"]
+    },
+    "CommunityGroup": {
+      "title": "CommunityGroup",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "language": { "type": "string" },
+        "countryScope": { "type": "string" },
+        "coverEmoji": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "name", "description", "category", "language", "countryScope", "coverEmoji", "creatorId", "creatorName", "memberCount", "createdAt", "updatedAt"]
+    },
+    "GroupMembership": {
+      "title": "GroupMembership",
+      "type": "object",
+      "properties": {
+        "membershipId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["CREATOR", "MEMBER"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["membershipId", "groupId", "userId", "role", "joinedAt"]
     },
     "PrivateProfile": {
       "title": "PrivateProfile",
@@ -435,6 +504,9 @@
     "/call_sessions/{callId}": { "schema": { "$ref": "#/entities/CallSession" } },
     "/call_sessions/{callId}/candidates/{candidateId}": { "schema": { "$ref": "#/entities/IceCandidate" } },
     "/activity_posts/{postId}": { "schema": { "$ref": "#/entities/ActivityPost" } },
-    "/activity_posts/{postId}/comments/{commentId}": { "schema": { "$ref": "#/entities/ActivityComment" } }
+    "/activity_posts/{postId}/comments/{commentId}": { "schema": { "$ref": "#/entities/ActivityComment" } },
+    "/stories/{storyId}": { "schema": { "$ref": "#/entities/StoryRecord" } },
+    "/community_groups/{groupId}": { "schema": { "$ref": "#/entities/CommunityGroup" } },
+    "/community_group_members/{membershipId}": { "schema": { "$ref": "#/entities/GroupMembership" } }
   }
 }

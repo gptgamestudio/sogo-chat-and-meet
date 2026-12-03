@@ -12,6 +12,7 @@ import com.example.data.matching.RecommendedMember
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
 import com.example.data.model.CallSession
+import com.example.data.model.CommunityGroup
 import com.example.data.model.Conversation
 import com.example.data.model.DatingLikeRecord
 import com.example.data.model.DatingMatchRecord
@@ -22,6 +23,7 @@ import com.example.data.model.NotificationPreferences
 import com.example.data.model.NotificationRecord
 import com.example.data.model.ProfileLikeRecord
 import com.example.data.model.ProfileVisitorRecord
+import com.example.data.model.StoryRecord
 import com.example.data.model.UserProfile
 import com.example.data.repository.RecentLoginRequiredException
 import com.example.data.repository.SogoDataSource
@@ -40,7 +42,7 @@ import kotlinx.coroutines.launch
 data class DashboardFilter(
     val searchQuery: String = "",
     val genderFilter: String = "ALL", // "ALL", "Female", "Male", "Non-Binary"
-    val countryFilter: String = "ALL", // "ALL", "Philippines", "Overseas"
+    val countryFilter: String = "ALL", // "ALL", "Philippines", "Overseas", or specific country
     val ageRange: String = "ALL", // "ALL", "18-24", "25-34", "35+"
     val onlineOnly: Boolean = false,
     val friendsOnly: Boolean = false,
@@ -49,7 +51,9 @@ data class DashboardFilter(
     val mutualInterestsOnly: Boolean = false,
     val followingOnly: Boolean = false,
     val favoritesOnly: Boolean = false,
-    val preferredMatchOnly: Boolean = false
+    val preferredMatchOnly: Boolean = false,
+    val languageFilter: String = "ALL",
+    val discoveryMode: String = "ALL" // "ALL", "ONLINE", "RECENTLY_ACTIVE", "NEW_MEMBERS", "RECOMMENDED"
 )
 
 data class IncomingFriendRequestItem(
@@ -120,7 +124,15 @@ data class DashboardUiState(
     val datingMatches: List<DatingMatchRecord> = emptyList(),
     val pendingMatchCelebration: Pair<UserProfile, DatingMatchRecord>? = null,
     val callHistory: List<CallSession> = emptyList(),
-    val notificationPreferences: NotificationPreferences = NotificationPreferences()
+    val notificationPreferences: NotificationPreferences = NotificationPreferences(),
+    val followerIds: Set<String> = emptySet(),
+    val stories: List<StoryRecord> = emptyList(),
+    val communityGroups: List<CommunityGroup> = emptyList(),
+    val myGroupIds: Set<String> = emptySet(),
+    val activitySortMode: String = "LATEST",
+    val selectedGroupId: String? = null,
+    val pendingMessageRequestConversations: List<Conversation> = emptyList(),
+    val incomingMessageRequestsCount: Int = 0
 )
 
 private data class FilteredMembersSnapshot(
@@ -151,7 +163,13 @@ private data class SocialGraphSnapshot(
     val profileLikesReceived: List<ProfileLikeRecord>,
     val profileVisitors: List<ProfileVisitorRecord>,
     val myGalleryPhotos: List<GalleryPhoto>,
-    val extraPartnerProfiles: Map<String, UserProfile> = emptyMap()
+    val extraPartnerProfiles: Map<String, UserProfile> = emptyMap(),
+    val followerIds: Set<String> = emptySet(),
+    val stories: List<StoryRecord> = emptyList(),
+    val communityGroups: List<CommunityGroup> = emptyList(),
+    val myGroupIds: Set<String> = emptySet(),
+    val pendingMessageRequestConversations: List<Conversation> = emptyList(),
+    val incomingMessageRequestsCount: Int = 0
 )
 
 private data class LoadingFlags(
@@ -180,10 +198,20 @@ private data class StatusFlags(
     val isBoostingProfile: Boolean
 )
 
+private data class ActivityFilterControls(
+    val activeCommentsPostId: String?,
+    val activePostComments: List<ActivityComment>,
+    val categoryFilter: String,
+    val sortMode: String,
+    val selectedGroupId: String?
+)
+
 private data class ActivityFeedSnapshot(
     val posts: List<ActivityPost>,
     val filteredPosts: List<ActivityPost>,
     val categoryFilter: String,
+    val sortMode: String,
+    val selectedGroupId: String?,
     val myReactions: Map<String, String>,
     val activeCommentsPostId: String?,
     val activePostComments: List<ActivityComment>,
@@ -213,6 +241,8 @@ class MainDashboardViewModel(
 
     private val _discoveryPageLimit = MutableStateFlow(INITIAL_MEMBERS_PAGE_SIZE)
     private val _activityCategoryFilter = MutableStateFlow("ALL")
+    private val _activitySortMode = MutableStateFlow("LATEST")
+    private val _selectedGroupId = MutableStateFlow<String?>(null)
 
     private val _currentUserProfile = MutableStateFlow<UserProfile?>(null)
     val currentUserProfile = _currentUserProfile.asStateFlow()
@@ -228,7 +258,11 @@ class MainDashboardViewModel(
     private val _rawConversations = MutableStateFlow<List<Conversation>>(emptyList())
     private val _rawNotifications = MutableStateFlow<List<NotificationRecord>>(emptyList())
     private val _followingIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _followerIds = MutableStateFlow<Set<String>>(emptySet())
     private val _favoriteIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _rawStories = MutableStateFlow<List<StoryRecord>>(emptyList())
+    private val _rawCommunityGroups = MutableStateFlow<List<CommunityGroup>>(emptyList())
+    private val _myGroupIds = MutableStateFlow<Set<String>>(emptySet())
     private val _profileLikesGivenIds = MutableStateFlow<Set<String>>(emptySet())
     private val _profileLikesReceived = MutableStateFlow<List<ProfileLikeRecord>>(emptyList())
     private val _profileVisitors = MutableStateFlow<List<ProfileVisitorRecord>>(emptyList())
@@ -356,10 +390,29 @@ class MainDashboardViewModel(
             if (filter.genderFilter != "ALL" && !member.gender.equals(filter.genderFilter, ignoreCase = true)) {
                 return@filter false
             }
-            if (filter.countryFilter == "Philippines" && !member.country.contains("Philippines", ignoreCase = true)) {
-                return@filter false
-            } else if (filter.countryFilter == "Overseas" && member.country.contains("Philippines", ignoreCase = true)) {
-                return@filter false
+            when {
+                filter.countryFilter == "ALL" -> Unit
+                filter.countryFilter == "Philippines" -> if (!member.country.contains("Philippines", ignoreCase = true)) return@filter false
+                filter.countryFilter == "Overseas" -> if (member.country.contains("Philippines", ignoreCase = true)) return@filter false
+                else -> if (!member.country.equals(filter.countryFilter, ignoreCase = true)) return@filter false
+            }
+            if (filter.languageFilter != "ALL" && filter.languageFilter.isNotBlank()) {
+                val filterTokens = com.example.ui.localization.languageMatchTokens(filter.languageFilter)
+                val memberTokens = buildSet {
+                    addAll(com.example.ui.localization.languageMatchTokens(member.preferredLanguage))
+                    member.languages.forEach { langItem ->
+                        addAll(com.example.ui.localization.languageMatchTokens(langItem))
+                    }
+                }
+                if (filterTokens.intersect(memberTokens).isEmpty()) return@filter false
+            }
+            when (filter.discoveryMode) {
+                "ONLINE" -> if (!isOnline) return@filter false
+                "RECENTLY_ACTIVE" -> {
+                    val lastSeenMs = member.lastActive?.toDate()?.time ?: member.updatedAt?.toDate()?.time ?: 0L
+                    val activeWithin24h = isOnline || (lastSeenMs > 0L && (nowMs - lastSeenMs) <= 24L * 3_600_000L)
+                    if (!activeWithin24h) return@filter false
+                }
             }
             when (filter.ageRange) {
                 "18-24" -> if (member.age !in 18..24) return@filter false
@@ -373,20 +426,37 @@ class MainDashboardViewModel(
                 val matchCity = (member.city ?: "").lowercase().contains(q)
                 val matchCountry = member.country.lowercase().contains(q)
                 val matchInterests = (member.interests + member.hobbies).any { it.lowercase().contains(q) }
+                val matchLanguages = member.languages.any { it.lowercase().contains(q) } ||
+                    member.preferredLanguage.lowercase().contains(q)
                 val matchPersonality = (member.personality ?: "").lowercase().contains(q)
-                if (!matchName && !matchUsername && !matchCity && !matchCountry && !matchInterests && !matchPersonality) {
+                if (!matchName && !matchUsername && !matchCity && !matchCountry &&
+                    !matchInterests && !matchLanguages && !matchPersonality
+                ) {
                     return@filter false
                 }
             }
             true
         }
 
-        val sortedFiltered = if (filter.suggestedOnly) {
-            baseFiltered.sortedByDescending { candidate ->
-                MatchRecommender.scoreCandidate(currentProfile, candidate, nowMs).matchScore
+        val sortedFiltered = when {
+            filter.suggestedOnly || filter.discoveryMode == "RECOMMENDED" -> {
+                baseFiltered.sortedByDescending { candidate ->
+                    MatchRecommender.scoreCandidate(currentProfile, candidate, nowMs).matchScore
+                }
             }
-        } else {
-            baseFiltered
+            filter.discoveryMode == "RECENTLY_ACTIVE" -> {
+                baseFiltered.sortedByDescending { member ->
+                    val isMemberOnline = MemberPresenceFormatter.isEffectivelyOnline(member, nowMs)
+                    val ts = member.lastActive?.toDate()?.time ?: member.updatedAt?.toDate()?.time ?: 0L
+                    if (isMemberOnline) Long.MAX_VALUE else ts
+                }
+            }
+            filter.discoveryMode == "NEW_MEMBERS" -> {
+                baseFiltered.sortedByDescending { member ->
+                    member.createdAt?.toDate()?.time ?: member.updatedAt?.toDate()?.time ?: 0L
+                }
+            }
+            else -> baseFiltered
         }
 
         val paged = sortedFiltered.take(pageLimit)
@@ -418,6 +488,24 @@ class MainDashboardViewModel(
         listOf(following, favorites, likesGiven, likesReceived, visitors)
     }
 
+    private val _communitySocialFlow = combine(
+        _followerIds,
+        _rawStories,
+        _rawCommunityGroups,
+        _myGroupIds,
+        _friendRequests
+    ) { followers, stories, groups, myGroupIds, requests ->
+        listOf(followers, stories, groups, myGroupIds, requests)
+    }
+
+    private val _allSocialConnectionsFlow = combine(
+        _socialConnectionsFlow,
+        _communitySocialFlow,
+        _notificationPreferences
+    ) { base, community, notifPrefs ->
+        Triple(base, community, notifPrefs)
+    }
+
     private val _inboxSocialFlow = combine(
         _rawConversations,
         _rawNotifications,
@@ -431,9 +519,11 @@ class MainDashboardViewModel(
         _inboxSocialFlow,
         _blockedUserIds,
         _myGalleryPhotos,
-        _socialConnectionsFlow,
-        _notificationPreferences
-    ) { inboxTriple, blocked, gallery, connections, notifPrefs ->
+        _allSocialConnectionsFlow
+    ) { inboxTriple, blocked, gallery, allSocial ->
+        val connections = allSocial.first
+        val community = allSocial.second
+        val notifPrefs = allSocial.third
         val conversations = inboxTriple.first
         val notifications = inboxTriple.second
         val extraPartners = inboxTriple.third
@@ -444,9 +534,14 @@ class MainDashboardViewModel(
                 val notBlocked = partnerId == null || !blocked.contains(partnerId)
                 val unreadForMe = uid?.let { conv.unreadCountByUid[it] ?: 0L } ?: 0L
                 val isHiddenForMe = uid != null && conv.hiddenByUid[uid] == true && unreadForMe == 0L
-                notBlocked && !isHiddenForMe
+                val notDeclined = conv.requestStatus != "DECLINED"
+                notBlocked && !isHiddenForMe && notDeclined
             }
             .sortedByDescending { it.lastMessageTimestamp?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
+
+        val pendingRequestConversations = unblockedConversations.filter { conv ->
+            conv.requestStatus == "PENDING" && !uid.isNullOrBlank() && conv.requestedByUid != uid
+        }
 
         val unreadMsgs = if (uid.isNullOrBlank()) {
             0
@@ -465,6 +560,27 @@ class MainDashboardViewModel(
             notBlocked && NotificationRouter.isTypeEnabled(notif.type, notifPrefs)
         }
 
+        val friendRequests = community[4] as List<FriendRequest>
+        val friendIds = friendRequests.mapNotNull { req ->
+            if (req.status == "ACCEPTED") {
+                req.participantUids.firstOrNull { it != uid }
+                    ?: if (req.requesterId == uid) req.recipientId else req.requesterId
+            } else {
+                null
+            }
+        }.toSet()
+        val nowMs = System.currentTimeMillis()
+        val visibleStories = (community[1] as List<StoryRecord>)
+            .filter { story ->
+                val notBlocked = !blocked.contains(story.authorId)
+                val notExpired = (story.expiresAt?.toDate()?.time ?: Long.MAX_VALUE) > nowMs
+                val visibleByPrivacy = story.authorId == uid ||
+                    story.privacy.equals("PUBLIC", ignoreCase = true) ||
+                    (story.privacy.equals("FRIENDS", ignoreCase = true) && friendIds.contains(story.authorId))
+                notBlocked && notExpired && visibleByPrivacy
+            }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+
         SocialGraphSnapshot(
             conversations = unblockedConversations,
             unreadMessagesCount = unreadMsgs,
@@ -476,7 +592,13 @@ class MainDashboardViewModel(
             profileLikesReceived = likesReceived,
             profileVisitors = visitors,
             myGalleryPhotos = gallery,
-            extraPartnerProfiles = extraPartners
+            extraPartnerProfiles = extraPartners,
+            followerIds = community[0] as Set<String>,
+            stories = visibleStories,
+            communityGroups = community[2] as List<CommunityGroup>,
+            myGroupIds = community[3] as Set<String>,
+            pendingMessageRequestConversations = pendingRequestConversations,
+            incomingMessageRequestsCount = pendingRequestConversations.size
         )
     }
 
@@ -549,9 +671,17 @@ class MainDashboardViewModel(
     private val _activityCommentPair = combine(
         _activeCommentsPostId,
         _activePostComments,
-        _activityCategoryFilter
-    ) { postId, comments, categoryFilter ->
-        Triple(postId, comments, categoryFilter)
+        _activityCategoryFilter,
+        _activitySortMode,
+        _selectedGroupId
+    ) { postId, comments, categoryFilter, sortMode, selectedGroupId ->
+        ActivityFilterControls(
+            activeCommentsPostId = postId,
+            activePostComments = comments,
+            categoryFilter = categoryFilter,
+            sortMode = sortMode,
+            selectedGroupId = selectedGroupId
+        )
     }
 
     private val _activityFeedSnapshot = combine(
@@ -560,21 +690,35 @@ class MainDashboardViewModel(
         _blockedUserIds,
         _dashboardPreferences,
         _activityCommentPair
-    ) { posts, myReactions, blocked, prefs, commentPair ->
+    ) { posts, myReactions, blocked, prefs, controls ->
         val unblockedPosts = posts.filter { !blocked.contains(it.resolvedUserId) }
-        val category = commentPair.third
-        val filtered = if (category == "ALL" || category.isBlank()) {
+        val category = controls.categoryFilter
+        val byCategory = if (category == "ALL" || category.isBlank()) {
             unblockedPosts
         } else {
             unblockedPosts.filter { it.resolvedActivityType.equals(category, ignoreCase = true) }
         }
+        val byGroup = if (controls.selectedGroupId.isNullOrBlank()) {
+            byCategory
+        } else {
+            byCategory.filter { it.groupId == controls.selectedGroupId }
+        }
+        val sortedPosts = if (controls.sortMode == "TRENDING") {
+            byGroup.sortedByDescending { post ->
+                post.likes.size * 3L + post.commentCount * 2L + post.shareCount * 2L + post.totalReactions * 2L
+            }
+        } else {
+            byGroup
+        }
         ActivityFeedSnapshot(
             posts = unblockedPosts,
-            filteredPosts = filtered,
+            filteredPosts = sortedPosts,
             categoryFilter = category,
+            sortMode = controls.sortMode,
+            selectedGroupId = controls.selectedGroupId,
             myReactions = myReactions,
-            activeCommentsPostId = commentPair.first,
-            activePostComments = commentPair.second.filter { !blocked.contains(it.authorId) },
+            activeCommentsPostId = controls.activeCommentsPostId,
+            activePostComments = controls.activePostComments.filter { !blocked.contains(it.authorId) },
             preferences = prefs
         )
     }
@@ -711,7 +855,15 @@ class MainDashboardViewModel(
             datingMatches = dating.matches,
             pendingMatchCelebration = dating.pendingCelebration,
             callHistory = dating.callHistory,
-            notificationPreferences = dating.notificationPreferences
+            notificationPreferences = dating.notificationPreferences,
+            followerIds = social.followerIds,
+            stories = social.stories,
+            communityGroups = social.communityGroups,
+            myGroupIds = social.myGroupIds,
+            activitySortMode = activitySnapshot.sortMode,
+            selectedGroupId = activitySnapshot.selectedGroupId,
+            pendingMessageRequestConversations = social.pendingMessageRequestConversations,
+            incomingMessageRequestsCount = social.incomingMessageRequestsCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -730,7 +882,11 @@ class MainDashboardViewModel(
     private var conversationsJob: Job? = null
     private var notificationsJob: Job? = null
     private var followingJob: Job? = null
+    private var followersJob: Job? = null
     private var favoritesJob: Job? = null
+    private var storiesJob: Job? = null
+    private var communityGroupsJob: Job? = null
+    private var myGroupIdsJob: Job? = null
     private var likesGivenJob: Job? = null
     private var likesReceivedJob: Job? = null
     private var visitorsJob: Job? = null
@@ -936,10 +1092,46 @@ class MainDashboardViewModel(
             } catch (_: Exception) {}
         }
 
+        followersJob?.cancel()
+        followersJob = viewModelScope.launch {
+            try {
+                repository.observeFollowerIds().collect { ids -> _followerIds.value = ids }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
         favoritesJob?.cancel()
         favoritesJob = viewModelScope.launch {
             try {
                 repository.observeFavoriteIds().collect { ids -> _favoriteIds.value = ids }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        storiesJob?.cancel()
+        storiesJob = viewModelScope.launch {
+            try {
+                repository.observeStories().collect { list -> _rawStories.value = list }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        communityGroupsJob?.cancel()
+        communityGroupsJob = viewModelScope.launch {
+            try {
+                repository.observeCommunityGroups().collect { list -> _rawCommunityGroups.value = list }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+
+        myGroupIdsJob?.cancel()
+        myGroupIdsJob = viewModelScope.launch {
+            try {
+                repository.observeMyGroupIds().collect { ids -> _myGroupIds.value = ids }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {}
@@ -1141,6 +1333,22 @@ class MainDashboardViewModel(
         _filter.value = _filter.value.copy(preferredMatchOnly = !_filter.value.preferredMatchOnly)
     }
 
+    fun setLanguageFilter(language: String) {
+        _filter.value = _filter.value.copy(languageFilter = language)
+    }
+
+    fun setDiscoveryMode(mode: String) {
+        _filter.value = _filter.value.copy(discoveryMode = mode)
+    }
+
+    fun setActivitySortMode(mode: String) {
+        _activitySortMode.value = mode
+    }
+
+    fun setSelectedGroupId(groupId: String?) {
+        _selectedGroupId.value = groupId
+    }
+
     fun resetMemberFilters() {
         _filter.value = DashboardFilter()
         _discoveryPageLimit.value = INITIAL_MEMBERS_PAGE_SIZE
@@ -1168,6 +1376,8 @@ class MainDashboardViewModel(
             try {
                 repository.refreshMembers(force = force)
                 repository.refreshActivityPosts(force = force)
+                repository.refreshStories()
+                repository.refreshCommunityGroups()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1235,6 +1445,26 @@ class MainDashboardViewModel(
         imageUrl: String? = null,
         onSuccess: () -> Unit = {}
     ) {
+        createActivityPostInGroup(
+            content = content,
+            moodEmoji = moodEmoji,
+            activityTag = activityTag,
+            imageUrl = imageUrl,
+            groupId = null,
+            groupName = null,
+            onSuccess = onSuccess
+        )
+    }
+
+    fun createActivityPostInGroup(
+        content: String,
+        moodEmoji: String,
+        activityTag: String,
+        imageUrl: String? = null,
+        groupId: String? = null,
+        groupName: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) {
             _errorMessage.value = "Write a short activity update before posting."
@@ -1244,13 +1474,25 @@ class MainDashboardViewModel(
             _isPostingActivity.value = true
             _errorMessage.value = null
             try {
-                repository.createActivityPost(
-                    authorProfile = _currentUserProfile.value,
-                    content = trimmed,
-                    moodEmoji = moodEmoji,
-                    activityTag = activityTag,
-                    imageUrl = imageUrl
-                )
+                if (groupId != null) {
+                    repository.createActivityPostInGroup(
+                        authorProfile = _currentUserProfile.value,
+                        content = trimmed,
+                        moodEmoji = moodEmoji,
+                        activityTag = activityTag,
+                        imageUrl = imageUrl,
+                        groupId = groupId,
+                        groupName = groupName
+                    )
+                } else {
+                    repository.createActivityPost(
+                        authorProfile = _currentUserProfile.value,
+                        content = trimmed,
+                        moodEmoji = moodEmoji,
+                        activityTag = activityTag,
+                        imageUrl = imageUrl
+                    )
+                }
                 onSuccess()
             } catch (e: CancellationException) {
                 throw e
@@ -1321,10 +1563,39 @@ class MainDashboardViewModel(
     }
 
     fun addActivityComment(postId: String, content: String, onSuccess: () -> Unit = {}) {
+        replyToActivityComment(
+            postId = postId,
+            content = content,
+            parentCommentId = null,
+            replyToAuthorName = null,
+            parentCommentAuthorId = null,
+            onSuccess = onSuccess
+        )
+    }
+
+    fun replyToActivityComment(
+        postId: String,
+        content: String,
+        parentCommentId: String? = null,
+        replyToAuthorName: String? = null,
+        parentCommentAuthorId: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
         if (content.isBlank()) return
         viewModelScope.launch {
             try {
-                repository.addActivityComment(postId, _currentUserProfile.value, content)
+                if (parentCommentId.isNullOrBlank()) {
+                    repository.addActivityComment(postId, _currentUserProfile.value, content)
+                } else {
+                    repository.replyToActivityComment(
+                        postId = postId,
+                        authorProfile = _currentUserProfile.value,
+                        content = content,
+                        parentCommentId = parentCommentId,
+                        replyToAuthorName = replyToAuthorName,
+                        parentCommentAuthorId = parentCommentAuthorId
+                    )
+                }
                 onSuccess()
             } catch (e: CancellationException) {
                 throw e
@@ -1698,6 +1969,8 @@ class MainDashboardViewModel(
         hobbies: List<String> = _currentUserProfile.value?.hobbies ?: emptyList(),
         lookingFor: String? = _currentUserProfile.value?.lookingFor,
         relationshipStatus: String? = _currentUserProfile.value?.relationshipStatus,
+        languages: List<String>? = null,
+        preferredLanguage: String? = null,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
@@ -1722,6 +1995,15 @@ class MainDashboardViewModel(
             _errorMessage.value = null
             try {
                 val existing = _currentUserProfile.value
+                val finalLanguages = (languages ?: existing?.languages ?: emptyList())
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(10)
+                val finalPreferredLang = (preferredLanguage ?: existing?.preferredLanguage ?: "en")
+                    .trim()
+                    .lowercase()
+                    .ifBlank { "en" }
                 val profile = (existing ?: UserProfile(userId = uid)).copy(
                     userId = uid,
                     username = username?.trim()?.replace(Regex("[^a-zA-Z0-9_.]"), "")?.takeIf { it.isNotBlank() }?.take(32),
@@ -1738,6 +2020,8 @@ class MainDashboardViewModel(
                     interests = interests.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(25),
                     lookingFor = lookingFor?.trim()?.takeIf { it.isNotBlank() }?.take(60),
                     relationshipStatus = relationshipStatus?.trim()?.takeIf { it.isNotBlank() }?.take(40),
+                    languages = finalLanguages,
+                    preferredLanguage = finalPreferredLang,
                     isOnline = true,
                     role = "member"
                 )
@@ -1975,6 +2259,222 @@ class MainDashboardViewModel(
                 throw e
             } catch (e: Exception) {
                 _errorMessage.value = e.message ?: "Could not load member profile."
+            }
+        }
+    }
+
+    fun updateLanguageAndPrivacySettings(
+        languages: List<String>,
+        preferredLanguage: String,
+        activityStatus: String?,
+        profilePrivacy: String,
+        storyPrivacy: String,
+        messageRequestMode: String
+    ) {
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            try {
+                val cleanLanguages = languages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+                val cleanPrefLang = preferredLanguage.trim().lowercase().ifBlank { "en" }
+                val cleanStatus = activityStatus?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+                repository.updateLanguageAndPrivacySettings(
+                    languages = cleanLanguages,
+                    preferredLanguage = cleanPrefLang,
+                    activityStatus = cleanStatus,
+                    profilePrivacy = profilePrivacy,
+                    storyPrivacy = storyPrivacy,
+                    messageRequestMode = messageRequestMode
+                )
+                _currentUserProfile.value = _currentUserProfile.value?.copy(
+                    languages = cleanLanguages,
+                    preferredLanguage = cleanPrefLang,
+                    activityStatus = cleanStatus,
+                    profilePrivacy = profilePrivacy,
+                    storyPrivacy = storyPrivacy,
+                    messageRequestMode = messageRequestMode
+                )
+                _actionStatusMessage.value = "Language & privacy controls updated."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not save language and privacy settings."
+            } finally {
+                _isSavingProfile.value = false
+            }
+        }
+    }
+
+    fun updateActivityStatus(status: String?) {
+        viewModelScope.launch {
+            try {
+                val clean = status?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+                repository.updateActivityStatus(clean)
+                _currentUserProfile.value = _currentUserProfile.value?.copy(activityStatus = clean)
+                _actionStatusMessage.value = if (clean != null) {
+                    "Status updated: $clean"
+                } else {
+                    "Activity status cleared."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not update activity status."
+            }
+        }
+    }
+
+    fun respondToMessageRequest(conversationId: String, accept: Boolean) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.respondToMessageRequest(conversationId, accept)
+                _actionStatusMessage.value = if (accept) {
+                    "Message request accepted."
+                } else {
+                    "Message request declined."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not update message request."
+            }
+        }
+    }
+
+    fun createStory(
+        text: String,
+        mediaUrl: String? = null,
+        backgroundHex: String = "#9E1B32",
+        privacy: String = _currentUserProfile.value?.storyPrivacy ?: "FRIENDS",
+        onSuccess: () -> Unit = {}
+    ) {
+        if (text.isBlank() && mediaUrl.isNullOrBlank()) {
+            _errorMessage.value = "Write a story caption or choose a photo."
+            return
+        }
+        viewModelScope.launch {
+            _isPostingActivity.value = true
+            try {
+                repository.createStory(
+                    authorProfile = _currentUserProfile.value,
+                    text = text.trim(),
+                    mediaUrl = mediaUrl,
+                    backgroundHex = backgroundHex,
+                    privacy = privacy
+                )
+                _actionStatusMessage.value = "Your 24h story is live!"
+                onSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not publish story right now."
+            } finally {
+                _isPostingActivity.value = false
+            }
+        }
+    }
+
+    fun markStoryViewed(storyId: String) {
+        if (storyId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.markStoryViewed(storyId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun reactToStory(storyId: String, emoji: String, authorId: String) {
+        if (storyId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.reactToStory(storyId, emoji, authorId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not react to story."
+            }
+        }
+    }
+
+    fun deleteStory(storyId: String) {
+        if (storyId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.deleteStory(storyId)
+                _actionStatusMessage.value = "Story removed."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not delete story."
+            }
+        }
+    }
+
+    fun replyToStory(story: StoryRecord, messageText: String, onSuccess: () -> Unit = {}) {
+        val clean = messageText.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                repository.replyToStory(story, _currentUserProfile.value, clean)
+                _actionStatusMessage.value = "Reply sent to ${story.authorName}."
+                onSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not send story reply."
+            }
+        }
+    }
+
+    fun createCommunityGroup(
+        name: String,
+        description: String,
+        category: String,
+        language: String,
+        countryScope: String,
+        coverEmoji: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (name.isBlank()) {
+            _errorMessage.value = "Group name is required."
+            return
+        }
+        viewModelScope.launch {
+            _isPostingActivity.value = true
+            try {
+                repository.createCommunityGroup(
+                    authorProfile = _currentUserProfile.value,
+                    name = name.trim(),
+                    description = description.trim(),
+                    category = category,
+                    language = language,
+                    countryScope = countryScope,
+                    coverEmoji = coverEmoji
+                )
+                _actionStatusMessage.value = "Community group created!"
+                onSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not create community group."
+            } finally {
+                _isPostingActivity.value = false
+            }
+        }
+    }
+
+    fun toggleGroupMembership(groupId: String) {
+        if (groupId.isBlank()) return
+        val currentlyJoined = _myGroupIds.value.contains(groupId)
+        viewModelScope.launch {
+            try {
+                repository.toggleGroupMembership(groupId, currentlyJoined)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = e.message ?: "Could not update group membership."
             }
         }
     }

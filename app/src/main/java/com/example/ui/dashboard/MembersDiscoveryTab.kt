@@ -76,20 +76,12 @@ import com.example.data.model.UserProfile
 import com.example.ui.common.CountryFlagHelper
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.MemberPresenceStatusRow
-import com.example.ui.theme.BurgundyDark
+import com.example.ui.localization.SOGO_COMMON_COUNTRIES
+import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
 import com.example.ui.theme.BurgundyLight
-import com.example.ui.theme.BurgundyPrimary
-import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackCard
-import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.MatteBlackSurfaceVariant
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextWhite
 
 @Composable
 fun MembersDiscoveryTab(
@@ -117,8 +109,13 @@ fun MembersDiscoveryTab(
     onSayHi: (UserProfile) -> Unit,
     onBlockMember: (UserProfile) -> Unit,
     onRefreshFeed: () -> Unit = {},
+    onSetLanguageFilter: (String) -> Unit = {},
+    onSetDiscoveryMode: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -136,14 +133,14 @@ fun MembersDiscoveryTab(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "DISCOVER MEMBERS",
-                            color = GoldLight,
+                            color = accentHeader,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.sp
                         )
                         Text(
                             text = "${uiState.filteredMembers.size} eligible members matching filters",
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 11.sp
                         )
                     }
@@ -158,12 +155,12 @@ fun MembersDiscoveryTab(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh members",
-                                tint = if (uiState.isRefreshingFeed) TextDim else GoldAccent,
+                                tint = if (uiState.isRefreshingFeed) palette.textDim else palette.gold,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         TextButton(onClick = onResetFilters) {
-                            Text("Reset Filters", color = GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Reset Filters", color = accentHeader, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -172,32 +169,55 @@ fun MembersDiscoveryTab(
                     value = uiState.filter.searchQuery,
                     onValueChange = onUpdateSearchQuery,
                     placeholder = {
-                        Text("Search username, name, city, country, hobbies...", color = TextDim, fontSize = 12.sp)
+                        Text("Search username, name, city, country, languages, interests...", color = palette.textDim, fontSize = 12.sp)
                     },
                     leadingIcon = {
-                        Icon(imageVector = Icons.Default.Search, contentDescription = "Search", tint = GoldAccent)
+                        Icon(imageVector = Icons.Default.Search, contentDescription = "Search", tint = palette.gold)
                     },
                     trailingIcon = {
                         if (uiState.filter.searchQuery.isNotBlank()) {
                             IconButton(onClick = { onUpdateSearchQuery("") }) {
-                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear", tint = TextMuted)
+                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear", tint = palette.textMuted)
                             }
                         }
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextWhite,
-                        unfocusedTextColor = TextWhite,
-                        focusedBorderColor = GoldAccent,
-                        unfocusedBorderColor = OutlineSubtle,
-                        focusedContainerColor = MatteBlackSurface,
-                        unfocusedContainerColor = MatteBlackSurface
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.gold,
+                        unfocusedBorderColor = palette.outline,
+                        focusedContainerColor = palette.surface,
+                        unfocusedContainerColor = palette.surface
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("discovery_search_input")
                 )
+
+                // Global Discovery Mode Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "ALL" to "🌍 Worldwide",
+                        "ONLINE" to "🟢 Online",
+                        "RECENTLY_ACTIVE" to "⏱ Recently Active",
+                        "NEW_MEMBERS" to "🆕 New Members",
+                        "RECOMMENDED" to "🤝 Recommended"
+                    ).forEach { (mode, label) ->
+                        QuickFilterChip(
+                            label = label,
+                            selected = uiState.filter.discoveryMode == mode,
+                            onClick = { onSetDiscoveryMode(mode) },
+                            tag = "discovery_mode_${mode.lowercase()}"
+                        )
+                    }
+                }
 
                 // Presence & Social Graph Filters
                 Row(
@@ -216,6 +236,29 @@ fun MembersDiscoveryTab(
                     QuickFilterChip("⭐ Favorites", uiState.filter.favoritesOnly, onToggleFavoritesOnly, "filter_favorites_chip")
                 }
 
+                // Spoken Language Filter Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QuickFilterChip(
+                        label = "🌐 All Languages",
+                        selected = uiState.filter.languageFilter == "ALL",
+                        onClick = { onSetLanguageFilter("ALL") },
+                        tag = "filter_language_all"
+                    )
+                    SOGO_SUPPORTED_LANGUAGES.forEach { lang ->
+                        QuickFilterChip(
+                            label = lang.displayName,
+                            selected = uiState.filter.languageFilter.equals(lang.code, ignoreCase = true),
+                            onClick = { onSetLanguageFilter(lang.code) },
+                            tag = "filter_language_${lang.code}"
+                        )
+                    }
+                }
+
                 // Gender, Country, Age Range Row
                 Row(
                     modifier = Modifier
@@ -226,7 +269,9 @@ fun MembersDiscoveryTab(
                     listOf("ALL" to "All Genders", "Female" to "Female", "Male" to "Male", "Non-Binary" to "Non-Binary").forEach { (value, label) ->
                         QuickFilterChip(label, uiState.filter.genderFilter == value, { onSetGenderFilter(value) })
                     }
-                    listOf("ALL" to "All Countries", "Philippines" to "Philippines", "Overseas" to "Overseas").forEach { (value, label) ->
+                    val countryChoices = (listOf("ALL" to "All Countries", "Philippines" to "Philippines", "Overseas" to "Overseas") +
+                        SOGO_COMMON_COUNTRIES.filterNot { it == "Philippines" }.map { it to it }).distinctBy { it.first }
+                    countryChoices.forEach { (value, label) ->
                         QuickFilterChip(label, uiState.filter.countryFilter == value, { onSetCountryFilter(value) })
                     }
                     listOf("ALL" to "All Ages", "18-24" to "18-24", "25-34" to "25-34", "35+" to "35+").forEach { (value, label) ->
@@ -240,24 +285,24 @@ fun MembersDiscoveryTab(
             item(key = "discovery_empty_card") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MatteBlackCard,
-                    border = BorderStroke(1.dp, OutlineSubtle),
+                    color = palette.card,
+                    border = BorderStroke(1.dp, palette.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("No matching members found", color = TextWhite, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("No matching members found", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Try clearing filters or broadening your age, gender, or country search.",
-                            color = TextMuted,
+                            text = "Try clearing filters or broadening your language, country, or age search.",
+                            color = palette.textMuted,
                             fontSize = 12.sp
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(onClick = onResetFilters, border = BorderStroke(1.dp, GoldAccent)) {
-                            Text("Clear Filters", color = GoldLight)
+                        OutlinedButton(onClick = onResetFilters, border = BorderStroke(1.dp, palette.gold)) {
+                            Text("Clear Filters", color = accentHeader)
                         }
                     }
                 }
@@ -301,9 +346,9 @@ fun MembersDiscoveryTab(
                             .heightIn(min = 48.dp)
                             .testTag("load_more_members_button"),
                         shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, GoldAccent)
+                        border = BorderStroke(1.dp, palette.gold)
                     ) {
-                        Text("Load More Members", color = GoldLight, fontWeight = FontWeight.Bold)
+                        Text("Load More Members", color = accentHeader, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -318,16 +363,17 @@ private fun QuickFilterChip(
     onClick: () -> Unit,
     tag: String? = null
 ) {
+    val palette = LocalSogoPalette.current
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = { Text(label, fontSize = 11.sp) },
         modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = BurgundyPrimary,
+            selectedContainerColor = palette.burgundy,
             selectedLabelColor = GoldLight,
-            containerColor = MatteBlackSurfaceVariant,
-            labelColor = TextMuted
+            containerColor = palette.surfaceVariant,
+            labelColor = palette.textMuted
         )
     )
 }
@@ -351,13 +397,15 @@ private fun ProMemberDiscoveryCard(
     onSayHi: () -> Unit,
     onBlock: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val isOnline = !member.hideOnlineStatus && MemberPresenceFormatter.isEffectivelyOnline(member)
     Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
         border = BorderStroke(
             1.dp,
-            if (isOnline) OnlineGreen.copy(alpha = 0.45f) else OutlineSubtle
+            if (isOnline) OnlineGreen.copy(alpha = 0.45f) else palette.outline
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -374,8 +422,8 @@ private fun ProMemberDiscoveryCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
-                            .background(BurgundyPrimary)
-                            .border(1.5.dp, GoldAccent, CircleShape),
+                            .background(palette.burgundy)
+                            .border(1.5.dp, palette.gold, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (!member.photoUrl.isNullOrBlank()) {
@@ -402,8 +450,8 @@ private fun ProMemberDiscoveryCard(
                             modifier = Modifier
                                 .size(14.dp)
                                 .clip(CircleShape)
-                                .background(if (isOnline) OnlineGreen else TextDim)
-                                .border(2.dp, MatteBlackCard, CircleShape)
+                                .background(if (isOnline) OnlineGreen else palette.textDim)
+                                .border(2.dp, palette.card, CircleShape)
                                 .align(Alignment.BottomEnd)
                         )
                     }
@@ -423,7 +471,7 @@ private fun ProMemberDiscoveryCard(
                         }
                         Text(
                             text = titleText,
-                            color = TextWhite,
+                            color = palette.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -433,12 +481,12 @@ private fun ProMemberDiscoveryCard(
                         if (matchPercent > 0) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = BurgundyDark,
-                                border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.7f))
+                                color = palette.burgundyContainer,
+                                border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.55f))
                             ) {
                                 Text(
                                     text = "💘 $matchPercent%",
-                                    color = GoldLight,
+                                    color = accentHeader,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -447,25 +495,44 @@ private fun ProMemberDiscoveryCard(
                         }
                     }
                     if (!member.username.isNullOrBlank()) {
-                        Text(text = "@${member.username}", color = GoldLight, fontSize = 11.sp)
+                        Text(text = "@${member.username}", color = accentHeader, fontSize = 11.sp)
                     }
                     if (!member.hideLocation) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.LocationOn,
                                 contentDescription = null,
-                                tint = GoldAccent,
+                                tint = palette.gold,
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = CountryFlagHelper.formatCountryWithFlag(member.country, member.city),
-                                color = TextMuted,
+                                color = palette.textMuted,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    if (member.languages.isNotEmpty()) {
+                        Text(
+                            text = "🌐 ${member.languages.take(3).joinToString(", ")}",
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!member.activityStatus.isNullOrBlank()) {
+                        Text(
+                            text = member.activityStatus,
+                            color = accentHeader,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     MemberPresenceStatusRow(
                         member = member,
@@ -484,7 +551,7 @@ private fun ProMemberDiscoveryCard(
                     Icon(
                         imageVector = Icons.Default.Block,
                         contentDescription = "Block ${member.displayName}",
-                        tint = TextMuted,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -493,7 +560,7 @@ private fun ProMemberDiscoveryCard(
             if (!member.aboutMe.isNullOrBlank()) {
                 Text(
                     text = member.aboutMe,
-                    color = TextWhite.copy(alpha = 0.85f),
+                    color = palette.textPrimary.copy(alpha = 0.85f),
                     fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -510,12 +577,12 @@ private fun ProMemberDiscoveryCard(
                         val isMutual = mutualInterests.contains(tag)
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isMutual) BurgundyDark else MatteBlackSurfaceVariant,
-                            border = BorderStroke(1.dp, if (isMutual) GoldAccent else OutlineSubtle)
+                            color = if (isMutual) palette.burgundyContainer else palette.surfaceVariant,
+                            border = BorderStroke(1.dp, if (isMutual) palette.gold else palette.outline)
                         ) {
                             Text(
                                 text = if (isMutual) "★ $tag" else tag,
-                                color = if (isMutual) GoldLight else TextMuted,
+                                color = if (isMutual) accentHeader else palette.textMuted,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
@@ -524,7 +591,6 @@ private fun ProMemberDiscoveryCard(
                 }
             }
 
-            // Secondary Social Row: Follow, Star/Favorite, Heart/Like, Say Hi
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -534,8 +600,8 @@ private fun ProMemberDiscoveryCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isLiked) BurgundyPrimary else MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, if (isLiked) BurgundyLight else OutlineSubtle),
+                    color = if (isLiked) palette.burgundy else palette.surfaceVariant,
+                    border = BorderStroke(1.dp, if (isLiked) BurgundyLight else palette.outline),
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -548,18 +614,22 @@ private fun ProMemberDiscoveryCard(
                         Icon(
                             imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Like profile",
-                            tint = if (isLiked) GoldLight else TextMuted,
+                            tint = if (isLiked) GoldLight else palette.textMuted,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isLiked) "Liked" else "Like", color = TextWhite, fontSize = 11.sp)
+                        Text(
+                            text = if (isLiked) "Liked" else "Like",
+                            color = if (isLiked) GoldLight else palette.textPrimary,
+                            fontSize = 11.sp
+                        )
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isFavorited) GoldAccent.copy(alpha = 0.2f) else MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, if (isFavorited) GoldAccent else OutlineSubtle),
+                    color = if (isFavorited) palette.gold.copy(alpha = 0.16f) else palette.surfaceVariant,
+                    border = BorderStroke(1.dp, if (isFavorited) palette.gold else palette.outline),
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -572,18 +642,18 @@ private fun ProMemberDiscoveryCard(
                         Icon(
                             imageVector = if (isFavorited) Icons.Default.Star else Icons.Default.StarBorder,
                             contentDescription = "Favorite",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isFavorited) "Favorited" else "Favorite", color = GoldLight, fontSize = 11.sp)
+                        Text(if (isFavorited) "Favorited" else "Favorite", color = accentHeader, fontSize = 11.sp)
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isFollowing) BurgundyDark else MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, if (isFollowing) GoldAccent else OutlineSubtle),
+                    color = if (isFollowing) palette.burgundyContainer else palette.surfaceVariant,
+                    border = BorderStroke(1.dp, if (isFollowing) palette.gold else palette.outline),
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -591,7 +661,7 @@ private fun ProMemberDiscoveryCard(
                 ) {
                     Text(
                         text = if (isFollowing) "✓ Following" else "+ Follow",
-                        color = if (isFollowing) GoldLight else TextWhite,
+                        color = if (isFollowing) accentHeader else palette.textPrimary,
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
@@ -599,8 +669,8 @@ private fun ProMemberDiscoveryCard(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, OutlineGold),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -613,16 +683,15 @@ private fun ProMemberDiscoveryCard(
                         Icon(
                             imageVector = Icons.Default.WavingHand,
                             contentDescription = "Say Hi",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Say Hi", color = GoldLight, fontSize = 11.sp)
+                        Text("Say Hi", color = accentHeader, fontSize = 11.sp)
                     }
                 }
             }
 
-            // Primary Connect Row (preserves existing testTags)
             val (friendLabel, friendIcon) = when (friendStatus) {
                 FriendStatus.NONE -> "Add Friend" to Icons.Default.PersonAdd
                 FriendStatus.REQUEST_SENT -> "Pending" to Icons.Default.HourglassTop
@@ -644,19 +713,19 @@ private fun ProMemberDiscoveryCard(
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else OutlineGold
+                        if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else palette.gold.copy(alpha = 0.6f)
                     )
                 ) {
                     Icon(
                         imageVector = friendIcon,
                         contentDescription = friendLabel,
-                        tint = if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else GoldLight,
+                        tint = if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else accentHeader,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = friendLabel,
-                        color = if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else GoldLight,
+                        color = if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else accentHeader,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -693,7 +762,7 @@ private fun ProMemberDiscoveryCard(
                         .testTag("chat_meet_button_${member.userId}"),
                     shape = RoundedCornerShape(20.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Chat,

@@ -10,6 +10,7 @@ import com.example.data.model.ActivityPost
 import com.example.data.model.BlockRecord
 import com.example.data.model.CallSession
 import com.example.data.model.ChatMessage
+import com.example.data.model.CommunityGroup
 import com.example.data.model.Conversation
 import com.example.data.model.DatingLikeRecord
 import com.example.data.model.DatingMatchRecord
@@ -18,11 +19,13 @@ import com.example.data.model.FollowRecord
 import com.example.data.model.FriendRequest
 import com.example.data.model.FriendStatus
 import com.example.data.model.GalleryPhoto
+import com.example.data.model.GroupMembership
 import com.example.data.model.IceCandidateRecord
 import com.example.data.model.NotificationPreferences
 import com.example.data.model.NotificationRecord
 import com.example.data.model.ProfileLikeRecord
 import com.example.data.model.ProfileVisitorRecord
+import com.example.data.model.StoryRecord
 import com.example.data.model.UserProfile
 import com.example.data.util.OperationType
 import com.example.data.util.handleFirestoreError
@@ -99,6 +102,19 @@ interface SogoDataSource {
         type: String = "TEXT",
         mediaUrl: String? = null
     )
+    suspend fun sendReplyMessage(
+        conversationId: String,
+        receiverId: String,
+        content: String,
+        type: String = "TEXT",
+        mediaUrl: String? = null,
+        replyToMessageId: String? = null,
+        replyToSenderName: String? = null,
+        replyToContent: String? = null
+    ) {
+        sendMessage(conversationId, receiverId, content, type, mediaUrl)
+    }
+    suspend fun respondToMessageRequest(conversationId: String, accept: Boolean) {}
     suspend fun markMessageAsRead(conversationId: String, messageId: String)
     suspend fun markConversationRead(conversationId: String) {}
     suspend fun setTypingStatus(conversationId: String, isTyping: Boolean) {}
@@ -123,7 +139,17 @@ interface SogoDataSource {
     suspend fun addGalleryPhoto(photoUrl: String, caption: String? = null): String = ""
     suspend fun deleteGalleryPhoto(photoId: String) {}
     fun observeFollowingIds(): Flow<Set<String>> = emptyFlow()
+    fun observeFollowerIds(): Flow<Set<String>> = emptyFlow()
     suspend fun toggleFollow(targetUid: String, currentlyFollowing: Boolean) {}
+    suspend fun updateLanguageAndPrivacySettings(
+        languages: List<String>,
+        preferredLanguage: String,
+        activityStatus: String?,
+        profilePrivacy: String,
+        storyPrivacy: String,
+        messageRequestMode: String
+    ) {}
+    suspend fun updateActivityStatus(status: String?) {}
     fun observeFavoriteIds(): Flow<Set<String>> = emptyFlow()
     suspend fun toggleFavorite(targetUid: String, currentlyFavorited: Boolean) {}
     fun observeProfileLikesReceived(): Flow<List<ProfileLikeRecord>> = emptyFlow()
@@ -176,15 +202,62 @@ interface SogoDataSource {
         activityTag: String,
         imageUrl: String? = null
     ): String = ""
+    suspend fun createActivityPostInGroup(
+        authorProfile: UserProfile?,
+        content: String,
+        moodEmoji: String,
+        activityTag: String,
+        imageUrl: String? = null,
+        groupId: String? = null,
+        groupName: String? = null
+    ): String = createActivityPost(authorProfile, content, moodEmoji, activityTag, imageUrl)
     suspend fun toggleActivityLike(postId: String) {}
     suspend fun toggleActivityReaction(postId: String, emoji: String) {}
     suspend fun deleteActivityPost(postId: String) {}
     fun observeActivityComments(postId: String): Flow<List<ActivityComment>> = emptyFlow()
     suspend fun addActivityComment(postId: String, authorProfile: UserProfile?, content: String) {}
+    suspend fun replyToActivityComment(
+        postId: String,
+        authorProfile: UserProfile?,
+        content: String,
+        parentCommentId: String? = null,
+        replyToAuthorName: String? = null,
+        parentCommentAuthorId: String? = null
+    ) {
+        addActivityComment(postId, authorProfile, content)
+    }
     suspend fun deleteActivityComment(postId: String, commentId: String) {}
     suspend fun shareActivityPost(postId: String) {}
     suspend fun reportActivityPost(post: ActivityPost, reason: String, details: String?) {}
     suspend fun toggleChatMessageReaction(conversationId: String, messageId: String, emoji: String) {}
+
+    // --- 24h Ephemeral Stories & Community Groups ---
+    fun observeStories(): Flow<List<StoryRecord>> = emptyFlow()
+    suspend fun refreshStories() {}
+    suspend fun createStory(
+        authorProfile: UserProfile?,
+        text: String,
+        mediaUrl: String? = null,
+        backgroundHex: String = "#9E1B32",
+        privacy: String = "FRIENDS"
+    ): String = ""
+    suspend fun markStoryViewed(storyId: String) {}
+    suspend fun reactToStory(storyId: String, emoji: String, authorId: String) {}
+    suspend fun deleteStory(storyId: String) {}
+    suspend fun replyToStory(story: StoryRecord, myProfile: UserProfile?, messageText: String) {}
+    fun observeCommunityGroups(): Flow<List<CommunityGroup>> = emptyFlow()
+    fun observeMyGroupIds(): Flow<Set<String>> = emptyFlow()
+    suspend fun refreshCommunityGroups() {}
+    suspend fun createCommunityGroup(
+        authorProfile: UserProfile?,
+        name: String,
+        description: String,
+        category: String,
+        language: String,
+        countryScope: String,
+        coverEmoji: String
+    ): String = ""
+    suspend fun toggleGroupMembership(groupId: String, currentlyJoined: Boolean) {}
 
     // --- Global Dating Swipes, Matches, Call Permissions & Preferences ---
     fun observeDatingLikesGiven(): Flow<List<DatingLikeRecord>> = emptyFlow()
@@ -243,6 +316,8 @@ class SogoRepository(
     private val profileLikesRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val profileVisitorsRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val datingPassesRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val storiesRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val groupsRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val cachedMemberProfiles = LinkedHashMap<String, UserProfile>()
     private var lastMemberSnapshot: DocumentSnapshot? = null
@@ -521,6 +596,18 @@ class SogoRepository(
             .filter { it.isNotBlank() }
             .distinct()
             .take(25)
+        val safeLanguages = profile.languages
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(15)
+        val safePreferredLanguage = profile.preferredLanguage.trim().lowercase().takeIf { it.length in 2..16 } ?: "en"
+        val safeActivityStatus = profile.activityStatus?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+        val safeProfilePrivacy = profile.profilePrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS_ONLY") } ?: "PUBLIC"
+        val safeStoryPrivacy = profile.storyPrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS", "ONLY_ME") } ?: "FRIENDS"
+        val safeMessageRequestMode = profile.messageRequestMode.takeIf {
+            it in setOf("EVERYONE", "FRIENDS_AND_MATCHES_DIRECT")
+        } ?: "EVERYONE"
 
         val docRef = db.collection("users").document(uid)
         val privateProfileRef = docRef.collection("private_profile").document("settings")
@@ -548,6 +635,12 @@ class SogoRepository(
             "hideOnlineStatus" to profile.hideOnlineStatus,
             "hideAge" to profile.hideAge,
             "hideLocation" to profile.hideLocation,
+            "languages" to safeLanguages,
+            "preferredLanguage" to safePreferredLanguage,
+            "activityStatus" to safeActivityStatus,
+            "profilePrivacy" to safeProfilePrivacy,
+            "storyPrivacy" to safeStoryPrivacy,
+            "messageRequestMode" to safeMessageRequestMode,
             "isOnline" to effectiveOnline,
             "role" to "member",
             "lastActive" to FieldValue.serverTimestamp(),
@@ -795,13 +888,32 @@ class SogoRepository(
             val snapshot = docRef.get().await()
             if (!snapshot.exists()) {
                 val participants = listOf(uid, otherUid).sorted()
-                val payload = mapOf(
+                val recipientProfile = runCatching {
+                    db.collection("users").document(otherUid).get().await().toObject(UserProfile::class.java)
+                }.getOrNull()
+                val requiresApproval = recipientProfile?.messageRequestMode == "FRIENDS_AND_MATCHES_DIRECT"
+                val isDirectConnected = if (requiresApproval) {
+                    val frSnap = runCatching {
+                        db.collection("friend_requests").document("fr_${participants[0]}_${participants[1]}").get().await()
+                    }.getOrNull()
+                    val matchSnap = runCatching {
+                        db.collection("dating_matches").document("match_${participants[0]}_${participants[1]}").get().await()
+                    }.getOrNull()
+                    (frSnap?.exists() == true && frSnap.getString("status") == "ACCEPTED") ||
+                        (matchSnap?.exists() == true && matchSnap.getString("status") == "MATCHED")
+                } else {
+                    true
+                }
+                val initialRequestStatus = if (isDirectConnected) "ACCEPTED" else "PENDING"
+                val payload = mutableMapOf<String, Any?>(
                     "conversationId" to convId,
                     "participantUids" to participants,
                     "lastMessage" to "Started a conversation",
                     "lastMessageSenderId" to uid,
                     "unreadCountByUid" to mapOf(uid to 0L, otherUid to 0L),
                     "typingByUid" to emptyMap<String, Any?>(),
+                    "requestStatus" to initialRequestStatus,
+                    "requestedByUid" to uid,
                     "lastMessageTimestamp" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -813,6 +925,25 @@ class SogoRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun respondToMessageRequest(conversationId: String, accept: Boolean) {
+        val uid = requireUserId()
+        if (conversationId.isBlank()) return
+        val convRef = db.collection("conversations").document(conversationId)
+        val payload = mutableMapOf<String, Any?>(
+            "requestStatus" to if (accept) "ACCEPTED" else "DECLINED",
+            "requestAcceptedByUid" to if (accept) uid else null,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            convRef.update(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, convRef.path)
             throw e
         }
     }
@@ -842,6 +973,25 @@ class SogoRepository(
         type: String,
         mediaUrl: String?
     ) {
+        sendReplyMessage(
+            conversationId = conversationId,
+            receiverId = receiverId,
+            content = content,
+            type = type,
+            mediaUrl = mediaUrl
+        )
+    }
+
+    override suspend fun sendReplyMessage(
+        conversationId: String,
+        receiverId: String,
+        content: String,
+        type: String,
+        mediaUrl: String?,
+        replyToMessageId: String?,
+        replyToSenderName: String?,
+        replyToContent: String?
+    ) {
         val uid = requireUserId()
         val messageId = "msg_${UUID.randomUUID()}"
         val participants = listOf(uid, receiverId).sorted()
@@ -864,6 +1014,15 @@ class SogoRepository(
         )
         if (safeMediaUrl != null) {
             messagePayload["mediaUrl"] = safeMediaUrl
+        }
+        replyToMessageId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let {
+            messagePayload["replyToMessageId"] = it
+        }
+        replyToSenderName?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+            messagePayload["replyToSenderName"] = it
+        }
+        replyToContent?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let {
+            messagePayload["replyToContent"] = it
         }
 
         val convRef = db.collection("conversations").document(conversationId)
@@ -1407,6 +1566,27 @@ class SogoRepository(
         followingRefreshSignal.collect { emit(fetchFollowing()) }
     }
 
+    override fun observeFollowerIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        suspend fun fetchFollowers(): Set<String> = try {
+            db.collection("user_follows")
+                .whereEqualTo("followingId", uid)
+                .limit(150L)
+                .get()
+                .await()
+                .toObjects(FollowRecord::class.java)
+                .mapNotNull { it.followerId.takeIf(String::isNotBlank) }
+                .toSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser != null) handleFirestoreError(e, OperationType.LIST, "user_follows")
+            throw e
+        }
+        emit(fetchFollowers())
+        followingRefreshSignal.collect { emit(fetchFollowers()) }
+    }
+
     override suspend fun toggleFollow(targetUid: String, currentlyFollowing: Boolean) {
         val uid = requireUserId()
         if (targetUid.isBlank() || targetUid == uid) return
@@ -1424,12 +1604,74 @@ class SogoRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                createCrossUserNotification(
+                    targetUid = targetUid,
+                    type = "NEW_FOLLOWER",
+                    title = "👤 New Follower",
+                    body = "Someone started following you on SOGO!",
+                    data = uid
+                )
             }
             followingRefreshSignal.tryEmit(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun updateLanguageAndPrivacySettings(
+        languages: List<String>,
+        preferredLanguage: String,
+        activityStatus: String?,
+        profilePrivacy: String,
+        storyPrivacy: String,
+        messageRequestMode: String
+    ) {
+        val uid = requireUserId()
+        val safeLanguages = languages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(15)
+        val safeLangCode = preferredLanguage.trim().lowercase().takeIf { it.length in 2..16 } ?: "en"
+        val safeStatus = activityStatus?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+        val safeProfilePrivacy = profilePrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS_ONLY") } ?: "PUBLIC"
+        val safeStoryPrivacy = storyPrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS", "ONLY_ME") } ?: "FRIENDS"
+        val safeReqMode = messageRequestMode.takeIf { it in setOf("EVERYONE", "FRIENDS_AND_MATCHES_DIRECT") } ?: "EVERYONE"
+        val docRef = db.collection("users").document(uid)
+        try {
+            docRef.update(
+                mapOf(
+                    "languages" to safeLanguages,
+                    "preferredLanguage" to safeLangCode,
+                    "activityStatus" to safeStatus,
+                    "profilePrivacy" to safeProfilePrivacy,
+                    "storyPrivacy" to safeStoryPrivacy,
+                    "messageRequestMode" to safeReqMode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun updateActivityStatus(status: String?) {
+        val uid = requireUserId()
+        val safeStatus = status?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+        val docRef = db.collection("users").document(uid)
+        try {
+            docRef.update(
+                mapOf(
+                    "activityStatus" to safeStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             throw e
         }
     }
@@ -2137,6 +2379,24 @@ class SogoRepository(
         moodEmoji: String,
         activityTag: String,
         imageUrl: String?
+    ): String = createActivityPostInGroup(
+        authorProfile = authorProfile,
+        content = content,
+        moodEmoji = moodEmoji,
+        activityTag = activityTag,
+        imageUrl = imageUrl,
+        groupId = null,
+        groupName = null
+    )
+
+    override suspend fun createActivityPostInGroup(
+        authorProfile: UserProfile?,
+        content: String,
+        moodEmoji: String,
+        activityTag: String,
+        imageUrl: String?,
+        groupId: String?,
+        groupName: String?
     ): String {
         val uid = requireUserId()
         val trimmedContent = content.trim().take(500)
@@ -2182,6 +2442,12 @@ class SogoRepository(
         }
         imageUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
             payload["imageUrl"] = it
+        }
+        groupId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let { gid ->
+            payload["groupId"] = gid
+            groupName?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { gname ->
+                payload["groupName"] = gname
+            }
         }
 
         try {
@@ -2362,24 +2628,51 @@ class SogoRepository(
         authorProfile: UserProfile?,
         content: String
     ) {
+        replyToActivityComment(
+            postId = postId,
+            authorProfile = authorProfile,
+            content = content,
+            parentCommentId = null,
+            replyToAuthorName = null,
+            parentCommentAuthorId = null
+        )
+    }
+
+    override suspend fun replyToActivityComment(
+        postId: String,
+        authorProfile: UserProfile?,
+        content: String,
+        parentCommentId: String?,
+        replyToAuthorName: String?,
+        parentCommentAuthorId: String?
+    ) {
         val uid = requireUserId()
         val trimmed = content.trim().take(500)
         require(trimmed.isNotEmpty()) { "Comment cannot be empty." }
         val commentId = "cmt_${UUID.randomUUID().toString().replace("-", "")}"
         val postRef = db.collection(ACTIVITIES_COLLECTION).document(postId)
         val commentRef = postRef.collection("comments").document(commentId)
+        val authorLabel = (authorProfile?.displayName?.trim()?.ifBlank { "Member" } ?: "Member").take(60)
         val payload = mutableMapOf<String, Any?>(
             "commentId" to commentId,
             "postId" to postId,
             "authorId" to uid,
-            "authorName" to (authorProfile?.displayName?.trim()?.ifBlank { "Member" } ?: "Member").take(60),
+            "authorName" to authorLabel,
             "content" to trimmed,
             "createdAt" to FieldValue.serverTimestamp()
         )
         authorProfile?.photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
             payload["authorPhotoUrl"] = it
         }
+        parentCommentId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let {
+            payload["parentCommentId"] = it
+        }
+        replyToAuthorName?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+            payload["replyToAuthorName"] = it
+        }
         try {
+            val postSnap = runCatching { postRef.get().await() }.getOrNull()
+            val postAuthorId = postSnap?.getString("authorId") ?: postSnap?.getString("userId")
             commentRef.set(payload).await()
             postRef.update(
                 mapOf(
@@ -2389,6 +2682,24 @@ class SogoRepository(
                 )
             ).await()
             activitiesRefreshSignal.tryEmit(Unit)
+            if (!postAuthorId.isNullOrBlank() && postAuthorId != uid) {
+                createCrossUserNotification(
+                    targetUid = postAuthorId,
+                    type = "ACTIVITY_COMMENT",
+                    title = "💬 $authorLabel commented on your post",
+                    body = trimmed.take(120),
+                    data = postId
+                )
+            }
+            if (!parentCommentAuthorId.isNullOrBlank() && parentCommentAuthorId != uid && parentCommentAuthorId != postAuthorId) {
+                createCrossUserNotification(
+                    targetUid = parentCommentAuthorId,
+                    type = "COMMENT_REPLY",
+                    title = "↩️ $authorLabel replied to your comment",
+                    body = trimmed.take(120),
+                    data = postId
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3007,6 +3318,8 @@ class SogoRepository(
                     "callsEnabled" to preferences.callsEnabled,
                     "friendRequestsEnabled" to preferences.friendRequestsEnabled,
                     "activityAlertsEnabled" to preferences.activityAlertsEnabled,
+                    "followersEnabled" to preferences.followersEnabled,
+                    "communityActivityEnabled" to preferences.communityActivityEnabled,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -3014,6 +3327,330 @@ class SogoRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            throw e
+        }
+    }
+
+    // --- 24h Ephemeral Stories & Community Groups ---
+
+    override fun observeStories(): Flow<List<StoryRecord>> = flow {
+        val uid = requireUserId()
+        suspend fun fetchStories(): List<StoryRecord> {
+            val now = Timestamp.now()
+            val publicOrFriends = runCatching {
+                db.collection("stories")
+                    .whereIn("privacy", listOf("PUBLIC", "FRIENDS"))
+                    .whereGreaterThan("expiresAt", now)
+                    .limit(80L)
+                    .get()
+                    .await()
+                    .toObjects(StoryRecord::class.java)
+            }.getOrDefault(emptyList())
+            val ownStories = runCatching {
+                db.collection("stories")
+                    .whereEqualTo("authorId", uid)
+                    .whereGreaterThan("expiresAt", now)
+                    .limit(20L)
+                    .get()
+                    .await()
+                    .toObjects(StoryRecord::class.java)
+            }.getOrDefault(emptyList())
+            return (publicOrFriends + ownStories)
+                .distinctBy { it.storyId.ifBlank { it.id } }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
+        emit(fetchStories())
+        storiesRefreshSignal.collect { emit(fetchStories()) }
+    }
+
+    override suspend fun refreshStories() {
+        storiesRefreshSignal.tryEmit(Unit)
+    }
+
+    override suspend fun createStory(
+        authorProfile: UserProfile?,
+        text: String,
+        mediaUrl: String?,
+        backgroundHex: String,
+        privacy: String
+    ): String {
+        val uid = requireUserId()
+        val safeText = text.trim().take(300)
+        val safeMedia = mediaUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }
+        require(safeText.isNotEmpty() || safeMedia != null) { "Add story text or a photo first." }
+
+        val storyId = "st_${UUID.randomUUID().toString().replace("-", "")}"
+        val expiresAt = Timestamp(java.util.Date(System.currentTimeMillis() + 24L * 60L * 60L * 1000L))
+        val safePrivacy = privacy.takeIf { it in setOf("PUBLIC", "FRIENDS", "ONLY_ME") } ?: "FRIENDS"
+        val safeBg = backgroundHex.trim().takeIf { it.length in 4..16 } ?: "#9E1B32"
+        val payload = mutableMapOf<String, Any?>(
+            "storyId" to storyId,
+            "authorId" to uid,
+            "authorName" to (authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member").take(60),
+            "text" to safeText,
+            "backgroundHex" to safeBg,
+            "privacy" to safePrivacy,
+            "viewerIds" to emptyList<String>(),
+            "reactions" to emptyMap<String, String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "expiresAt" to expiresAt
+        )
+        authorProfile?.photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
+            payload["authorPhotoUrl"] = it
+        }
+        authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+            payload["authorCountry"] = it
+        }
+        if (safeMedia != null) {
+            payload["mediaUrl"] = safeMedia
+        }
+
+        val docRef = db.collection("stories").document(storyId)
+        try {
+            docRef.set(payload).await()
+            storiesRefreshSignal.tryEmit(Unit)
+            return storyId
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun markStoryViewed(storyId: String) {
+        val uid = requireUserId()
+        if (storyId.isBlank()) return
+        val storyRef = db.collection("stories").document(storyId)
+        runCatching {
+            db.runTransaction { tx ->
+                val snap = tx.get(storyRef)
+                if (!snap.exists() || snap.getString("authorId") == uid) return@runTransaction null
+                val viewers = (snap.get("viewerIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                if (uid in viewers) return@runTransaction null
+                tx.update(storyRef, mapOf("viewerIds" to viewers + uid))
+                null
+            }.await()
+            storiesRefreshSignal.tryEmit(Unit)
+        }
+    }
+
+    override suspend fun reactToStory(storyId: String, emoji: String, authorId: String) {
+        val uid = requireUserId()
+        val cleanEmoji = emoji.trim().take(16)
+        if (storyId.isBlank() || cleanEmoji.isEmpty()) return
+        val storyRef = db.collection("stories").document(storyId)
+        try {
+            db.runTransaction { tx ->
+                val snap = tx.get(storyRef)
+                if (!snap.exists()) return@runTransaction null
+                val viewers = (snap.get("viewerIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                val nextViewers = if (uid in viewers || snap.getString("authorId") == uid) viewers else viewers + uid
+                val rawReactions = snap.get("reactions") as? Map<*, *>
+                val nextReactions = mutableMapOf<String, String>()
+                rawReactions?.forEach { (k, v) ->
+                    val key = k as? String
+                    val value = v as? String
+                    if (!key.isNullOrBlank() && !value.isNullOrBlank()) nextReactions[key] = value
+                }
+                nextReactions[uid] = cleanEmoji
+                tx.update(
+                    storyRef,
+                    mapOf(
+                        "viewerIds" to nextViewers,
+                        "reactions" to nextReactions
+                    )
+                )
+                null
+            }.await()
+            storiesRefreshSignal.tryEmit(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, storyRef.path)
+        }
+    }
+
+    override suspend fun deleteStory(storyId: String) {
+        requireUserId()
+        if (storyId.isBlank()) return
+        val docRef = db.collection("stories").document(storyId)
+        try {
+            docRef.delete().await()
+            storiesRefreshSignal.tryEmit(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun replyToStory(story: StoryRecord, myProfile: UserProfile?, messageText: String) {
+        val uid = requireUserId()
+        val trimmed = messageText.trim().take(1000)
+        if (trimmed.isEmpty() || story.authorId.isBlank() || story.authorId == uid) return
+        val convId = ensureConversationExists(story.authorId)
+        val preview = story.text.ifBlank { "Photo story" }.take(80)
+        sendReplyMessage(
+            conversationId = convId,
+            receiverId = story.authorId,
+            content = trimmed,
+            type = "TEXT",
+            replyToMessageId = story.storyId,
+            replyToSenderName = "${story.authorName}'s Story",
+            replyToContent = preview
+        )
+        val senderLabel = myProfile?.displayName?.trim()?.ifBlank { "Someone" } ?: "Someone"
+        createCrossUserNotification(
+            targetUid = story.authorId,
+            type = "STORY_REPLY",
+            title = "💬 $senderLabel replied to your story",
+            body = trimmed.take(120),
+            data = story.storyId
+        )
+    }
+
+    override fun observeCommunityGroups(): Flow<List<CommunityGroup>> = flow {
+        requireUserId()
+        suspend fun fetchGroups(): List<CommunityGroup> = try {
+            db.collection("community_groups")
+                .orderBy("memberCount", Query.Direction.DESCENDING)
+                .limit(60L)
+                .get()
+                .await()
+                .toObjects(CommunityGroup::class.java)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        emit(fetchGroups())
+        groupsRefreshSignal.collect { emit(fetchGroups()) }
+    }
+
+    override fun observeMyGroupIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        suspend fun fetchMembershipIds(): Set<String> = try {
+            db.collection("community_group_members")
+                .whereEqualTo("userId", uid)
+                .limit(100L)
+                .get()
+                .await()
+                .toObjects(GroupMembership::class.java)
+                .mapNotNull { it.groupId.takeIf(String::isNotBlank) }
+                .toSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptySet()
+        }
+        emit(fetchMembershipIds())
+        groupsRefreshSignal.collect { emit(fetchMembershipIds()) }
+    }
+
+    override suspend fun refreshCommunityGroups() {
+        groupsRefreshSignal.tryEmit(Unit)
+    }
+
+    override suspend fun createCommunityGroup(
+        authorProfile: UserProfile?,
+        name: String,
+        description: String,
+        category: String,
+        language: String,
+        countryScope: String,
+        coverEmoji: String
+    ): String {
+        val uid = requireUserId()
+        val cleanName = name.trim().take(60)
+        val cleanDesc = description.trim().take(300)
+        require(cleanName.length >= 2 && cleanDesc.length >= 4) {
+            "Enter a group name (2+ chars) and description (4+ chars)."
+        }
+        val groupId = "grp_${UUID.randomUUID().toString().replace("-", "")}"
+        val groupRef = db.collection("community_groups").document(groupId)
+        val memberId = "cgm_${groupId}_${uid}"
+        val memberRef = db.collection("community_group_members").document(memberId)
+
+        val groupPayload = mapOf(
+            "groupId" to groupId,
+            "name" to cleanName,
+            "description" to cleanDesc,
+            "category" to category.trim().ifBlank { "Global Culture" }.take(40),
+            "language" to language.trim().ifBlank { "English" }.take(40),
+            "countryScope" to countryScope.trim().ifBlank { "Global" }.take(60),
+            "coverEmoji" to coverEmoji.trim().ifBlank { "🌍" }.take(16),
+            "creatorId" to uid,
+            "creatorName" to (authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member").take(60),
+            "memberCount" to 1L,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val memberPayload = mapOf(
+            "membershipId" to memberId,
+            "groupId" to groupId,
+            "userId" to uid,
+            "role" to "CREATOR",
+            "joinedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            db.batch().apply {
+                set(groupRef, groupPayload)
+                set(memberRef, memberPayload)
+            }.commit().await()
+            groupsRefreshSignal.tryEmit(Unit)
+            return groupId
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, groupRef.path)
+            throw e
+        }
+    }
+
+    override suspend fun toggleGroupMembership(groupId: String, currentlyJoined: Boolean) {
+        val uid = requireUserId()
+        if (groupId.isBlank()) return
+        val groupRef = db.collection("community_groups").document(groupId)
+        val memberId = "cgm_${groupId}_${uid}"
+        val memberRef = db.collection("community_group_members").document(memberId)
+        try {
+            db.batch().apply {
+                if (currentlyJoined) {
+                    delete(memberRef)
+                    update(
+                        groupRef,
+                        mapOf(
+                            "memberCount" to FieldValue.increment(-1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    set(
+                        memberRef,
+                        mapOf(
+                            "membershipId" to memberId,
+                            "groupId" to groupId,
+                            "userId" to uid,
+                            "role" to "MEMBER",
+                            "joinedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    update(
+                        groupRef,
+                        mapOf(
+                            "memberCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.commit().await()
+            groupsRefreshSignal.tryEmit(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, groupRef.path)
             throw e
         }
     }
