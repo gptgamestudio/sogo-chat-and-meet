@@ -91,9 +91,9 @@ class IncomingCallActivity : ComponentActivity() {
     private val isHandlingUserDecision = AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         configureLockscreenVisibility()
-        enableEdgeToEdge()
 
         val payload = extractPayloadFromIntent(intent)
         val currentUser = Firebase.auth.currentUser

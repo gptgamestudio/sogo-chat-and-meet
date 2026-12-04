@@ -103,10 +103,9 @@ class MainActivity : ComponentActivity() {
     private val pendingCallNotificationEvent = MutableStateFlow<CallNotificationTapEvent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        (application as? SogoApplication)?.adMobManager?.gatherConsentAndInitialize(this)
-        enableEdgeToEdge()
         IncomingCallNotificationHelper.ensureNotificationChannel(this)
         handleIncomingCallIntent(intent)
         setContent {
@@ -157,6 +156,11 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
+        }
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                (application as? SogoApplication)?.adMobManager?.gatherConsentAndInitialize(this)
             }
         }
     }
