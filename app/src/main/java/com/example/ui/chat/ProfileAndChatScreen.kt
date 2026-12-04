@@ -140,8 +140,11 @@ import com.example.ui.common.CountryFlagHelper
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.common.SogoEmojiCatalog
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
+import com.example.ui.profile.FullScreenGalleryViewerDialog
+import com.example.ui.profile.GalleryThumbnailCard
 import com.example.ui.profile.ProfilePhotoSourceDialog
 import com.example.ui.profile.rememberProfilePhotoPickerController
 import com.example.ui.safety.CommunitySafetyGuidelinesDialog
@@ -2373,6 +2376,18 @@ fun MemberProfileDetailsView(
             }
         } else {
         if (partnerGalleryPhotos.isNotEmpty()) {
+            var partnerGalleryViewerIndex by remember { mutableStateOf<Int?>(null) }
+            val openPartnerIndex = partnerGalleryViewerIndex
+            if (openPartnerIndex != null) {
+                FullScreenGalleryViewerDialog(
+                    photos = partnerGalleryPhotos,
+                    initialIndex = openPartnerIndex,
+                    canDelete = false,
+                    viewerUserId = null,
+                    onDismiss = { partnerGalleryViewerIndex = null }
+                )
+            }
+
             Spacer(modifier = Modifier.height(14.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -2389,18 +2404,16 @@ fun MemberProfileDetailsView(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(items = partnerGalleryPhotos, key = { it.photoId.ifBlank { it.id } }) { item ->
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(item.photoUrl)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = item.caption ?: "Member gallery photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(92.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(1.dp, OutlineGold.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        itemsIndexed(
+                            items = partnerGalleryPhotos,
+                            key = { idx, item -> item.photoId.ifBlank { "${item.id}_$idx" } }
+                        ) { index, item ->
+                            GalleryThumbnailCard(
+                                photo = item,
+                                index = index,
+                                canDelete = false,
+                                height = 112.dp,
+                                onOpenViewer = { tappedIdx -> partnerGalleryViewerIndex = tappedIdx }
                             )
                         }
                     }

@@ -15,6 +15,8 @@ import coil.fetch.DrawableResult
 import coil.fetch.Fetcher
 import coil.memory.MemoryCache
 import coil.request.Options
+import coil.size.Dimension
+import coil.size.pxOrElse
 import com.example.ads.AdMobManager
 import com.example.call.CallRingtonePlayer
 
@@ -27,13 +29,13 @@ class SogoApplication : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.15)
+                    .maxSizePercent(0.18)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("sogo_image_cache"))
-                    .maxSizeBytes(32L * 1024L * 1024L)
+                    .maxSizeBytes(48L * 1024L * 1024L)
                     .build()
             }
             .components {
@@ -68,13 +70,24 @@ class SogoApplication : Application(), ImageLoaderFactory {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                val requestedWidth = options.size.width.pxOrElse { 2048 }
+                val requestedHeight = options.size.height.pxOrElse { 2048 }
+                val targetMaxSide = maxOf(requestedWidth, requestedHeight).coerceIn(256, 2048)
+
                 var sampleSize = 1
-                while (maxSide > 512 && (maxSide / (sampleSize * 2)) >= 320) {
+                while (maxSide > targetMaxSide && (maxSide / (sampleSize * 2)) >= targetMaxSide) {
                     sampleSize *= 2
                 }
+                val useHighQualityColor = targetMaxSide > 512 ||
+                    options.size.width is Dimension.Undefined ||
+                    options.size.height is Dimension.Undefined
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = if (useHighQualityColor) {
+                        Bitmap.Config.ARGB_8888
+                    } else {
+                        Bitmap.Config.RGB_565
+                    }
                 }
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
                     ?: error("Unable to decode base64 profile image")

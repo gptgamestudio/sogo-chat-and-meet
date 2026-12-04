@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -88,6 +90,7 @@ import com.example.call.CallRingtoneConfig
 import com.example.call.CallRingtoneSettingsDialog
 import com.example.data.dating.CallPermissionMode
 import com.example.data.dating.ProfileCompletionCalculator
+import com.example.data.model.GalleryPhoto
 import com.example.data.model.NotificationPreferences
 import com.example.data.model.UserProfile
 import com.example.ui.chat.MessageAppearanceConfig
@@ -95,6 +98,10 @@ import com.example.ui.chat.MessageAppearanceDialog
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.localization.SOGO_COMMON_COUNTRIES
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
+import com.example.ui.profile.FullScreenGalleryViewerDialog
+import com.example.ui.profile.GalleryDeleteConfirmDialog
+import com.example.ui.profile.GalleryThumbnailCard
+import com.example.ui.profile.GalleryZoomMath
 import com.example.ui.profile.PhotoCropAspect
 import com.example.ui.profile.ProfilePhotoSourceDialog
 import com.example.ui.profile.rememberProfilePhotoPickerController
@@ -199,6 +206,37 @@ fun OwnProfileTab(
     }
     var showMessageAppearanceDialog by remember { mutableStateOf(false) }
     var showCallRingtoneDialog by remember { mutableStateOf(false) }
+    var galleryViewerIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingThumbnailDelete by remember { mutableStateOf<GalleryPhoto?>(null) }
+
+    val openViewerIndex = galleryViewerIndex
+    if (openViewerIndex != null && uiState.myGalleryPhotos.isNotEmpty()) {
+        FullScreenGalleryViewerDialog(
+            photos = uiState.myGalleryPhotos,
+            initialIndex = openViewerIndex,
+            canDelete = true,
+            viewerUserId = profile?.userId,
+            onDismiss = { galleryViewerIndex = null },
+            onDeletePhoto = { target ->
+                if (GalleryZoomMath.isPhotoOwnedByViewer(target, profile?.userId)) {
+                    onDeleteGalleryPhoto(target.photoId)
+                }
+            }
+        )
+    }
+
+    val thumbnailDeleteTarget = pendingThumbnailDelete
+    if (thumbnailDeleteTarget != null &&
+        GalleryZoomMath.isPhotoOwnedByViewer(thumbnailDeleteTarget, profile?.userId)
+    ) {
+        GalleryDeleteConfirmDialog(
+            onConfirm = {
+                pendingThumbnailDelete = null
+                onDeleteGalleryPhoto(thumbnailDeleteTarget.photoId)
+            },
+            onDismiss = { pendingThumbnailDelete = null }
+        )
+    }
 
     if (showCallRingtoneDialog) {
         CallRingtoneSettingsDialog(
@@ -606,12 +644,15 @@ fun OwnProfileTab(
             }
         }
 
-        // 2. Photo Gallery Card (PickVisualMedia)
+        // 2. Photo Gallery Card (PickVisualMedia + Full-Screen Interactive Viewer)
         item(key = "own_gallery_card") {
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = palette.card),
-                border = BorderStroke(1.dp, palette.outline)
+                border = BorderStroke(1.dp, palette.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("own_gallery_card")
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -619,53 +660,83 @@ fun OwnProfileTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "MY GALLERY (${uiState.myGalleryPhotos.size})",
-                            color = accentHeader,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "MY GALLERY (${uiState.myGalleryPhotos.size})",
+                                color = accentHeader,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.testTag("own_gallery_title")
+                            )
+                            if (uiState.myGalleryPhotos.isNotEmpty()) {
+                                Text(
+                                    text = "Tap any photo to zoom & swipe all photos",
+                                    color = palette.textMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                         OutlinedButton(
                             onClick = { galleryPicker.openChooser() },
+                            enabled = !galleryPicker.isProcessing,
                             border = BorderStroke(1.dp, GoldAccent),
-                            modifier = Modifier.heightIn(min = 40.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("own_gallery_add_photo_button")
                         ) {
                             Icon(imageVector = Icons.Default.AddPhotoAlternate, contentDescription = null, tint = accentHeader, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add Photo", color = accentHeader, fontSize = 11.sp)
+                            Text("Add Photo", color = accentHeader, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+
+                    if (galleryPicker.isProcessing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("own_gallery_upload_progress")
+                        ) {
+                            CircularProgressIndicator(
+                                color = GoldAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Preparing your photo…",
+                                color = palette.textMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    galleryPicker.errorMessage?.let { pickerError ->
+                        Text(
+                            text = pickerError,
+                            color = AlertRed,
+                            fontSize = 11.sp
+                        )
+                    }
+
                     if (uiState.myGalleryPhotos.isEmpty()) {
                         Text("Upload photos to showcase your lifestyle on your profile.", color = palette.textMuted, fontSize = 12.sp)
                     } else {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(items = uiState.myGalleryPhotos, key = { it.photoId }) { photo ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(104.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .border(1.dp, palette.outline, RoundedCornerShape(14.dp))
-                                ) {
-                                    AsyncImage(
-                                        model = photo.photoUrl,
-                                        contentDescription = photo.caption ?: "Gallery photo",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Surface(
-                                        color = MatteBlackSurface.copy(alpha = 0.85f),
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(28.dp)
-                                            .clickable { onDeleteGalleryPhoto(photo.photoId) }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(imageVector = Icons.Default.Delete, contentDescription = "Remove photo", tint = AlertRed, modifier = Modifier.size(14.dp))
-                                        }
-                                    }
-                                }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("own_gallery_row")
+                        ) {
+                            itemsIndexed(
+                                items = uiState.myGalleryPhotos,
+                                key = { idx, item -> item.photoId.ifBlank { "${item.id}_$idx" } }
+                            ) { index, photo ->
+                                GalleryThumbnailCard(
+                                    photo = photo,
+                                    index = index,
+                                    canDelete = GalleryZoomMath.isPhotoOwnedByViewer(photo, profile?.userId),
+                                    onOpenViewer = { tappedIndex -> galleryViewerIndex = tappedIndex },
+                                    onRequestDelete = { target -> pendingThumbnailDelete = target }
+                                )
                             }
                         }
                     }
