@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +72,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,8 +81,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Size
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
 import com.example.data.model.CommunityGroup
@@ -86,6 +94,7 @@ import com.example.ui.common.AllEmojisPickerDialog
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.SogoEmojiCatalog
 import com.example.ui.localization.LocalSogoStrings
+import com.example.ui.profile.ProfilePhotoHelper
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.LocalSogoPalette
@@ -384,6 +393,7 @@ fun ProActivityPostCard(
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     var showAllEmojisDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var fullScreenPhotoUrl by remember { mutableStateOf<String?>(null) }
 
     val postId = post.resolvedPostId
     val displayAuthor = post.resolvedAuthorName
@@ -393,6 +403,14 @@ fun ProActivityPostCard(
     val likeCount = post.likes.size
     val totalComments = maxOf(post.commentCount.toInt(), post.commentIds.size)
     val timeText = MemberPresenceFormatter.formatRelativeTimeShort(post.resolvedTimestamp)
+
+    if (!fullScreenPhotoUrl.isNullOrBlank()) {
+        ActivityPhotoViewerDialog(
+            imageUrl = fullScreenPhotoUrl!!,
+            authorName = displayAuthor,
+            onDismiss = { fullScreenPhotoUrl = null }
+        )
+    }
 
     if (showAllEmojisDialog) {
         AllEmojisPickerDialog(
@@ -566,19 +584,42 @@ fun ProActivityPostCard(
 
             if (!post.imageUrl.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(post.imageUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "Activity post photo",
-                    contentScale = ContentScale.Crop,
+                val postPhotoUri = post.imageUrl
+                val dims = remember(postPhotoUri) { ProfilePhotoHelper.inspectDataUriDimensions(postPhotoUri) }
+                var displayAspect by remember(postPhotoUri) {
+                    mutableFloatStateOf((dims?.aspectRatio ?: (4f / 3f)).coerceIn(0.65f, 2.2f))
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(210.dp)
                         .clip(RoundedCornerShape(16.dp))
+                        .background(palette.background)
                         .border(1.dp, palette.outline, RoundedCornerShape(16.dp))
-                )
+                        .clickable { fullScreenPhotoUrl = postPhotoUri }
+                        .testTag("activity_post_photo_$postId"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(postPhotoUri)
+                            .size(Size.ORIGINAL)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Activity post photo by $displayAuthor",
+                        contentScale = ContentScale.Fit,
+                        onSuccess = { state ->
+                            val d = state.result.drawable
+                            if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                                displayAspect = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat())
+                                    .coerceIn(0.65f, 2.2f)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .aspectRatio(displayAspect)
+                    )
+                }
             }
 
             val nonZeroCounts = post.reactionCounts.entries
@@ -1155,4 +1196,108 @@ private fun ReportActivityDialog(
         },
         containerColor = palette.surface
     )
+}
+
+@Composable
+private fun ActivityPhotoViewerDialog(
+    imageUrl: String,
+    authorName: String,
+    onDismiss: () -> Unit
+) {
+    var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
+    var offsetX by remember(imageUrl) { mutableFloatStateOf(0f) }
+    var offsetY by remember(imageUrl) { mutableFloatStateOf(0f) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.96f))
+                .testTag("activity_photo_viewer_dialog")
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(imageUrl)
+                    .size(Size.ORIGINAL)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "Full view activity photo by $authorName",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(imageUrl) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = nextScale
+                            if (nextScale <= 1.01f) {
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                offsetX += pan.x
+                                offsetY += pan.y
+                            }
+                        }
+                    }
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offsetX,
+                        translationY = offsetY
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text(
+                        text = if (scale > 1.05f) "$authorName • ${"%.1f".format(scale)}x" else authorName,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (scale > 1.05f) {
+                        TextButton(
+                            onClick = {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        ) {
+                            Text("Reset", color = GoldLight, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .testTag("activity_photo_viewer_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close full view",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -109,6 +110,13 @@ fun MovablePhotoEditorDialog(
     var isFinalizing by remember { mutableStateOf(false) }
 
     val imageBitmap = remember(sourceBitmap) { sourceBitmap.asImageBitmap() }
+    val effectiveAspectRatio = remember(sourceBitmap, aspect) {
+        if (aspect.fitWholeByDefault) {
+            PhotoCropMath.computeActivityViewportAspectRatio(sourceBitmap.width, sourceBitmap.height)
+        } else {
+            aspect.aspectRatio
+        }
+    }
 
     LaunchedEffect(sourceBitmap, zoom, panX, panY, viewportWidthPx, viewportHeightPx, aspect) {
         val w = viewportWidthPx
@@ -125,7 +133,12 @@ fun MovablePhotoEditorDialog(
                     zoom = z,
                     panX = px,
                     panY = py,
-                    maxOutputDimension = if (aspect.isCircular) 180 else 280
+                    maxOutputDimension = when {
+                        aspect == PhotoCropAspect.ACTIVITY_POST -> 480
+                        aspect.isCircular -> 200
+                        else -> 320
+                    },
+                    fitWholeByDefault = aspect.fitWholeByDefault
                 )
             }.getOrNull()
         }
@@ -133,6 +146,16 @@ fun MovablePhotoEditorDialog(
         previewBitmap = generated
         if (old != null && old !== sourceBitmap && !old.isRecycled) {
             old.recycle()
+        }
+    }
+
+    DisposableEffect(sourceBitmap, aspect) {
+        onDispose {
+            val currentPreview = previewBitmap
+            previewBitmap = null
+            if (currentPreview != null && currentPreview !== sourceBitmap && !currentPreview.isRecycled) {
+                currentPreview.recycle()
+            }
         }
     }
 
@@ -194,56 +217,74 @@ fun MovablePhotoEditorDialog(
 
                 // Interactive Pan & Zoom Viewport
                 BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(aspect.aspectRatio)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.Black)
-                        .border(1.5.dp, GoldAccent, RoundedCornerShape(16.dp))
-                        .clipToBounds()
-                        .testTag("photo_editor_viewport")
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
                     val density = LocalDensity.current
-                    val viewW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                    val viewH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-                    if (viewportWidthPx != viewW || viewportHeightPx != viewH) {
-                        viewportWidthPx = viewW
-                        viewportHeightPx = viewH
+                    val maxViewportHeight = 280.dp
+                    val naturalHeight = maxWidth / effectiveAspectRatio
+                    val vpWidthDp = if (naturalHeight <= maxViewportHeight) {
+                        maxWidth
+                    } else {
+                        maxViewportHeight * effectiveAspectRatio
+                    }
+                    val vpHeightDp = if (naturalHeight <= maxViewportHeight) {
+                        naturalHeight
+                    } else {
+                        maxViewportHeight
                     }
 
-                    val placement = PhotoCropMath.computePlacement(
-                        sourceWidth = sourceBitmap.width,
-                        sourceHeight = sourceBitmap.height,
-                        viewportWidth = viewW,
-                        viewportHeight = viewH,
-                        zoom = zoom,
-                        panX = panX,
-                        panY = panY
-                    )
-
-                    Canvas(
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(sourceBitmap, viewW, viewH) {
-                                detectTransformGestures { _, pan, gestureZoom, _ ->
-                                    val prevZoom = zoom
-                                    val nextZoom = PhotoCropMath.clampZoom(prevZoom * gestureZoom)
-                                    val zoomScaleRatio = if (prevZoom > 0f) nextZoom / prevZoom else 1f
-                                    val updated = PhotoCropMath.computePlacement(
-                                        sourceWidth = sourceBitmap.width,
-                                        sourceHeight = sourceBitmap.height,
-                                        viewportWidth = viewW,
-                                        viewportHeight = viewH,
-                                        zoom = nextZoom,
-                                        panX = panX * zoomScaleRatio + pan.x,
-                                        panY = panY * zoomScaleRatio + pan.y
-                                    )
-                                    zoom = updated.clampedZoom
-                                    panX = updated.clampedPanX
-                                    panY = updated.clampedPanY
-                                }
-                            }
+                            .size(width = vpWidthDp, height = vpHeightDp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black)
+                            .border(1.5.dp, GoldAccent, RoundedCornerShape(16.dp))
+                            .clipToBounds()
+                            .testTag("photo_editor_viewport")
                     ) {
+                        val viewW = with(density) { vpWidthDp.toPx() }.coerceAtLeast(1f)
+                        val viewH = with(density) { vpHeightDp.toPx() }.coerceAtLeast(1f)
+                        if (viewportWidthPx != viewW || viewportHeightPx != viewH) {
+                            viewportWidthPx = viewW
+                            viewportHeightPx = viewH
+                        }
+
+                        val placement = PhotoCropMath.computePlacement(
+                            sourceWidth = sourceBitmap.width,
+                            sourceHeight = sourceBitmap.height,
+                            viewportWidth = viewW,
+                            viewportHeight = viewH,
+                            zoom = zoom,
+                            panX = panX,
+                            panY = panY,
+                            fitWholeByDefault = aspect.fitWholeByDefault
+                        )
+
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(sourceBitmap, viewW, viewH, aspect) {
+                                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                                        val prevZoom = zoom
+                                        val nextZoom = PhotoCropMath.clampZoom(prevZoom * gestureZoom)
+                                        val zoomScaleRatio = if (prevZoom > 0f) nextZoom / prevZoom else 1f
+                                        val updated = PhotoCropMath.computePlacement(
+                                            sourceWidth = sourceBitmap.width,
+                                            sourceHeight = sourceBitmap.height,
+                                            viewportWidth = viewW,
+                                            viewportHeight = viewH,
+                                            zoom = nextZoom,
+                                            panX = panX * zoomScaleRatio + pan.x,
+                                            panY = panY * zoomScaleRatio + pan.y,
+                                            fitWholeByDefault = aspect.fitWholeByDefault
+                                        )
+                                        zoom = updated.clampedZoom
+                                        panX = updated.clampedPanX
+                                        panY = updated.clampedPanY
+                                    }
+                                }
+                        ) {
                         drawImage(
                             image = imageBitmap,
                             srcOffset = IntOffset.Zero,
@@ -302,6 +343,7 @@ fun MovablePhotoEditorDialog(
                         drawLine(gridColor, Offset(thirdW * 2f, 0f), Offset(thirdW * 2f, size.height), strokePx)
                         drawLine(gridColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokePx)
                         drawLine(gridColor, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), strokePx)
+                        }
                     }
                 }
 
@@ -321,7 +363,8 @@ fun MovablePhotoEditorDialog(
                                 sourceWidth = sourceBitmap.width,
                                 sourceHeight = sourceBitmap.height,
                                 viewportWidth = viewportWidthPx,
-                                viewportHeight = viewportHeightPx
+                                viewportHeight = viewportHeightPx,
+                                fitWholeByDefault = aspect.fitWholeByDefault
                             )
                             zoom = nextZ
                             panX = nextX
@@ -350,7 +393,8 @@ fun MovablePhotoEditorDialog(
                                 sourceWidth = sourceBitmap.width,
                                 sourceHeight = sourceBitmap.height,
                                 viewportWidth = viewportWidthPx,
-                                viewportHeight = viewportHeightPx
+                                viewportHeight = viewportHeightPx,
+                                fitWholeByDefault = aspect.fitWholeByDefault
                             )
                             zoom = nextZ
                             panX = nextX
@@ -377,7 +421,8 @@ fun MovablePhotoEditorDialog(
                                 sourceWidth = sourceBitmap.width,
                                 sourceHeight = sourceBitmap.height,
                                 viewportWidth = viewportWidthPx,
-                                viewportHeight = viewportHeightPx
+                                viewportHeight = viewportHeightPx,
+                                fitWholeByDefault = aspect.fitWholeByDefault
                             )
                             zoom = nextZ
                             panX = nextX
@@ -441,7 +486,13 @@ fun MovablePhotoEditorDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Reset", color = palette.textPrimary, fontSize = 12.sp)
+                        Text(
+                            text = "Reset Position",
+                            color = palette.textPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -474,18 +525,30 @@ fun MovablePhotoEditorDialog(
                                         .border(2.dp, GoldAccent, CircleShape)
                                 )
                             } else {
+                                val previewAspect = (preview.width.toFloat() / preview.height.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0.6f, 2.2f)
                                 Image(
                                     bitmap = preview.asImageBitmap(),
-                                    contentDescription = "Final cover crop preview",
-                                    contentScale = ContentScale.Crop,
+                                    contentDescription = "Final photo crop preview",
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier
-                                        .width(114.dp)
-                                        .height(50.dp)
+                                        .height(64.dp)
+                                        .aspectRatio(previewAspect, matchHeightConstraintsFirst = true)
                                         .clip(RoundedCornerShape(10.dp))
                                         .border(1.5.dp, GoldAccent, RoundedCornerShape(10.dp))
                                 )
                             }
                         }
+                        val cropRect = PhotoCropMath.computeCropRect(
+                            sourceWidth = sourceBitmap.width,
+                            sourceHeight = sourceBitmap.height,
+                            viewportWidth = viewportWidthPx,
+                            viewportHeight = viewportHeightPx,
+                            zoom = zoom,
+                            panX = panX,
+                            panY = panY,
+                            fitWholeByDefault = aspect.fitWholeByDefault
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "FINAL CROP PREVIEW",
@@ -494,7 +557,11 @@ fun MovablePhotoEditorDialog(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Zoom ${"%.2f".format(zoom)}x • Exact result saved to your profile",
+                                text = if (aspect == PhotoCropAspect.ACTIVITY_POST) {
+                                    "Zoom ${"%.2f".format(zoom)}x • ${cropRect.width}×${cropRect.height} crop • Matches published post"
+                                } else {
+                                    "Zoom ${"%.2f".format(zoom)}x • Exact result saved to your profile"
+                                },
                                 color = palette.textMuted,
                                 fontSize = 11.sp
                             )
@@ -536,7 +603,8 @@ fun MovablePhotoEditorDialog(
                                         zoom = z,
                                         panX = px,
                                         panY = py,
-                                        maxOutputDimension = aspect.outputMaxDimension
+                                        maxOutputDimension = aspect.outputMaxDimension,
+                                        fitWholeByDefault = aspect.fitWholeByDefault
                                     )
                                 }
                                 isFinalizing = false
