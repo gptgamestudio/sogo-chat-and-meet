@@ -75,6 +75,7 @@ import com.example.ui.auth.UnsupportedSessionRecoveryScreen
 import com.example.ui.auth.resolveAppSessionDestination
 import com.example.ui.auth.signOut
 import com.example.ui.chat.ChatViewModel
+import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.chat.ProfileAndChatScreen
 import com.example.ui.dashboard.MainDashboardScreen
 import com.example.ui.dashboard.MainDashboardViewModel
@@ -109,6 +110,7 @@ class MainActivity : ComponentActivity() {
             val prefsStore = remember(applicationContext) { AppPreferencesStore(applicationContext) }
             val themeMode by prefsStore.themeMode.collectAsState(initial = ThemeMode.DARK)
             val uiLanguageCode by prefsStore.uiLanguageCode.collectAsState(initial = "en")
+            val messageAppearance by prefsStore.messageAppearance.collectAsState(initial = MessageAppearanceConfig())
             val coroutineScope = rememberCoroutineScope()
 
             SogoChatTheme(themeMode = themeMode) {
@@ -122,11 +124,18 @@ class MainActivity : ComponentActivity() {
                             onConsumeCallEvent = { pendingCallNotificationEvent.value = null },
                             themeMode = themeMode,
                             uiLanguageCode = uiLanguageCode,
+                            messageAppearance = messageAppearance,
                             onChangeThemeMode = { mode ->
                                 coroutineScope.launch { prefsStore.setThemeMode(mode) }
                             },
                             onChangeUiLanguage = { code ->
                                 coroutineScope.launch { prefsStore.setUiLanguageCode(code) }
+                            },
+                            onSaveMessageAppearance = { config ->
+                                coroutineScope.launch { prefsStore.saveMessageAppearance(config) }
+                            },
+                            onResetMessageAppearance = {
+                                coroutineScope.launch { prefsStore.resetMessageAppearance() }
                             }
                         )
                     }
@@ -154,8 +163,11 @@ fun AppContent(
     onConsumeCallEvent: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
-    onChangeUiLanguage: (String) -> Unit = {}
+    onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -215,8 +227,11 @@ fun AppContent(
                 onConsumeCallEvent = onConsumeCallEvent,
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
+                messageAppearance = messageAppearance,
                 onChangeThemeMode = onChangeThemeMode,
-                onChangeUiLanguage = onChangeUiLanguage
+                onChangeUiLanguage = onChangeUiLanguage,
+                onSaveMessageAppearance = onSaveMessageAppearance,
+                onResetMessageAppearance = onResetMessageAppearance
             )
         }
     )
@@ -300,8 +315,11 @@ fun PostLoginFlow(
     onConsumeCallEvent: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
-    onChangeUiLanguage: (String) -> Unit = {}
+    onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -471,8 +489,11 @@ fun PostLoginFlow(
                 onConsumeCallEvent = onConsumeCallEvent,
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
+                messageAppearance = messageAppearance,
                 onChangeThemeMode = onChangeThemeMode,
                 onChangeUiLanguage = onChangeUiLanguage,
+                onSaveMessageAppearance = onSaveMessageAppearance,
+                onResetMessageAppearance = onResetMessageAppearance,
                 onSignOut = {
                     dashboardViewModel.setPresence(false, force = true)
                     signOut(credentialManager, coroutineScope, onSignOut)
@@ -491,8 +512,11 @@ fun TwoDestinationNavigator(
     onConsumeCallEvent: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -794,8 +818,11 @@ fun TwoDestinationNavigator(
                 },
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
+                messageAppearance = messageAppearance,
                 onChangeThemeMode = onChangeThemeMode,
-                onChangeUiLanguage = onChangeUiLanguage
+                onChangeUiLanguage = onChangeUiLanguage,
+                onSaveMessageAppearance = onSaveMessageAppearance,
+                onResetMessageAppearance = onResetMessageAppearance
             )
         } else {
             // SCREEN 2 — PERSONAL PROFILE AND PRIVATE CHAT
@@ -819,6 +846,9 @@ fun TwoDestinationNavigator(
                     isFavorited = dashboardState.favoriteIds.contains(partner.userId),
                     isLiked = dashboardState.profileLikesGivenIds.contains(partner.userId),
                     targetLanguageCode = uiLanguageCode,
+                    messageAppearance = messageAppearance,
+                    onSaveMessageAppearance = onSaveMessageAppearance,
+                    onResetMessageAppearance = onResetMessageAppearance,
                     onFriendActionClick = {
                         when (partnerFriendStatus) {
                             FriendStatus.NONE -> dashboardViewModel.sendFriendRequest(partner.userId)

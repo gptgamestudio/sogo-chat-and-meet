@@ -102,8 +102,10 @@ import com.example.ui.auth.requestGoogleIdToken
 import com.example.ui.auth.signOut
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.common.PresenceDot
+import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.profile.MemberProfileSetupScreen
+import com.example.ui.profile.PhotoCropAspect
 import com.example.ui.profile.ProfilePhotoSourceDialog
 import com.example.ui.profile.rememberProfilePhotoPickerController
 import com.example.ui.safety.CommunitySafetyGuidelinesDialog
@@ -151,8 +153,11 @@ fun MainDashboardScreen(
     onDismissAppUpdate: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
-    onChangeUiLanguage: (String) -> Unit = {}
+    onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val palette = LocalSogoPalette.current
@@ -195,7 +200,9 @@ fun MainDashboardScreen(
         uiState.knownUsersById + uiState.members.associateBy { it.userId }
     }
 
-    val dashboardPhotoPicker = rememberProfilePhotoPickerController { dataUri ->
+    val dashboardPhotoPicker = rememberProfilePhotoPickerController(
+        cropAspect = PhotoCropAspect.PROFILE_CIRCLE
+    ) { dataUri ->
         viewModel.updateProfilePhoto(dataUri)
     }
 
@@ -1617,8 +1624,11 @@ fun MainDashboardScreen(
                             onDownloadAppUpdate = onDownloadAppUpdate,
                             themeMode = themeMode,
                             uiLanguageCode = uiLanguageCode,
+                            messageAppearance = messageAppearance,
                             onChangeThemeMode = onChangeThemeMode,
                             onChangeUiLanguage = onChangeUiLanguage,
+                            onSaveMessageAppearance = onSaveMessageAppearance,
+                            onResetMessageAppearance = onResetMessageAppearance,
                             onUpdateLanguageAndPrivacySettings = { langs, prefLang, status, profPriv, storyPriv, msgReqMode ->
                                 viewModel.updateLanguageAndPrivacySettings(
                                     languages = langs,

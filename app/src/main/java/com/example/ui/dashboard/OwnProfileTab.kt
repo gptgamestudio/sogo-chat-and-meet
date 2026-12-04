@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RocketLaunch
@@ -86,9 +87,12 @@ import com.example.data.dating.CallPermissionMode
 import com.example.data.dating.ProfileCompletionCalculator
 import com.example.data.model.NotificationPreferences
 import com.example.data.model.UserProfile
+import com.example.ui.chat.MessageAppearanceConfig
+import com.example.ui.chat.MessageAppearanceDialog
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.localization.SOGO_COMMON_COUNTRIES
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
+import com.example.ui.profile.PhotoCropAspect
 import com.example.ui.profile.ProfilePhotoSourceDialog
 import com.example.ui.profile.rememberProfilePhotoPickerController
 import com.example.update.AppUpdateCheckState
@@ -101,10 +105,8 @@ import com.example.ui.theme.GoldLight
 import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.MatteBlackBackground
 import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.MatteBlackSurfaceVariant
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextWhite
 import com.example.ui.theme.ThemeMode
@@ -161,8 +163,11 @@ fun OwnProfileTab(
     onDownloadAppUpdate: (String) -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {},
     onUpdateLanguageAndPrivacySettings: (
         languages: List<String>,
         preferredLanguage: String,
@@ -178,25 +183,42 @@ fun OwnProfileTab(
     val strings = LocalSogoStrings.current
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val profile = uiState.currentUserProfile
-    val coverPicker = rememberProfilePhotoPickerController { dataUri ->
+    val coverPicker = rememberProfilePhotoPickerController(
+        cropAspect = PhotoCropAspect.COVER_BANNER
+    ) { dataUri ->
         onUpdateCoverPhoto(dataUri)
     }
     val galleryPicker = rememberProfilePhotoPickerController { dataUri ->
         onAddGalleryPhoto(dataUri)
+    }
+    var showMessageAppearanceDialog by remember { mutableStateOf(false) }
+
+    if (showMessageAppearanceDialog) {
+        MessageAppearanceDialog(
+            currentConfig = messageAppearance,
+            onDismiss = { showMessageAppearanceDialog = false },
+            onResetDefault = onResetMessageAppearance,
+            onSave = { updated ->
+                onSaveMessageAppearance(updated)
+                showMessageAppearanceDialog = false
+            }
+        )
     }
 
     if (coverPicker.showSourceChooser) {
         ProfilePhotoSourceDialog(
             onDismiss = { coverPicker.dismissChooser() },
             onChooseGallery = { coverPicker.launchGalleryPicker() },
-            onTakePhoto = { coverPicker.launchCameraCapture() }
+            onTakePhoto = { coverPicker.launchCameraCapture() },
+            title = "Update Cover Photo"
         )
     }
     if (galleryPicker.showSourceChooser) {
         ProfilePhotoSourceDialog(
             onDismiss = { galleryPicker.dismissChooser() },
             onChooseGallery = { galleryPicker.launchGalleryPicker() },
-            onTakePhoto = { galleryPicker.launchCameraCapture() }
+            onTakePhoto = { galleryPicker.launchCameraCapture() },
+            title = "Add Gallery Photo"
         )
     }
 
@@ -475,6 +497,31 @@ fun OwnProfileTab(
 
                     HorizontalDivider(color = palette.outline.copy(alpha = 0.4f))
 
+                    OutlinedButton(
+                        onClick = { showMessageAppearanceDialog = true },
+                        border = BorderStroke(1.dp, OutlineGold),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_message_appearance_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = null,
+                            tint = accentHeader,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Chat Font Size & Color (${messageAppearance.fontSize.label})",
+                            color = accentHeader,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    HorizontalDivider(color = palette.outline.copy(alpha = 0.4f))
+
                     Text(
                         text = "ACTIVITY STATUS",
                         color = accentHeader,
@@ -545,7 +592,7 @@ fun OwnProfileTab(
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = palette.card),
-                border = BorderStroke(1.dp, OutlineSubtle)
+                border = BorderStroke(1.dp, palette.outline)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -555,7 +602,7 @@ fun OwnProfileTab(
                     ) {
                         Text(
                             text = "MY GALLERY (${uiState.myGalleryPhotos.size})",
-                            color = GoldLight,
+                            color = accentHeader,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -564,13 +611,13 @@ fun OwnProfileTab(
                             border = BorderStroke(1.dp, GoldAccent),
                             modifier = Modifier.heightIn(min = 40.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.AddPhotoAlternate, contentDescription = null, tint = GoldLight, modifier = Modifier.size(15.dp))
+                            Icon(imageVector = Icons.Default.AddPhotoAlternate, contentDescription = null, tint = accentHeader, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add Photo", color = GoldLight, fontSize = 11.sp)
+                            Text("Add Photo", color = accentHeader, fontSize = 11.sp)
                         }
                     }
                     if (uiState.myGalleryPhotos.isEmpty()) {
-                        Text("Upload photos to showcase your lifestyle on your profile.", color = TextMuted, fontSize = 12.sp)
+                        Text("Upload photos to showcase your lifestyle on your profile.", color = palette.textMuted, fontSize = 12.sp)
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(items = uiState.myGalleryPhotos, key = { it.photoId }) { photo ->
@@ -578,7 +625,7 @@ fun OwnProfileTab(
                                     modifier = Modifier
                                         .size(104.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .border(1.dp, OutlineSubtle, RoundedCornerShape(14.dp))
+                                        .border(1.dp, palette.outline, RoundedCornerShape(14.dp))
                                 ) {
                                     AsyncImage(
                                         model = photo.photoUrl,
@@ -779,28 +826,28 @@ fun OwnProfileTab(
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = palette.card),
-                border = BorderStroke(1.dp, OutlineSubtle)
+                border = BorderStroke(1.dp, palette.outline)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("DATING PREFERENCES & PRIVACY", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("DATING PREFERENCES & PRIVACY", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = { if (it.length <= 32) usernameInput = it },
-                        label = { Text("Username", color = TextMuted, fontSize = 11.sp) },
+                        label = { Text("Username", color = palette.textMuted, fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextWhite, unfocusedTextColor = TextWhite, focusedBorderColor = GoldAccent, unfocusedBorderColor = OutlineSubtle)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = GoldAccent, unfocusedBorderColor = palette.outline)
                     )
                     OutlinedTextField(
                         value = lookingForInput,
                         onValueChange = { if (it.length <= 60) lookingForInput = it },
-                        label = { Text("Looking For", color = TextMuted, fontSize = 11.sp) },
+                        label = { Text("Looking For", color = palette.textMuted, fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextWhite, unfocusedTextColor = TextWhite, focusedBorderColor = GoldAccent, unfocusedBorderColor = OutlineSubtle)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = GoldAccent, unfocusedBorderColor = palette.outline)
                     )
 
-                    Text("Relationship Status:", color = TextMuted, fontSize = 11.sp)
+                    Text("Relationship Status:", color = palette.textMuted, fontSize = 11.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "Single",
@@ -819,7 +866,7 @@ fun OwnProfileTab(
                         }
                     }
 
-                    Text("Preferred Match Gender:", color = TextMuted, fontSize = 11.sp)
+                    Text("Preferred Match Gender:", color = palette.textMuted, fontSize = 11.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("ALL", "Female", "Male", "Non-Binary").forEach { g ->
                             FilterChip(
@@ -850,22 +897,22 @@ fun OwnProfileTab(
                         OutlinedTextField(
                             value = preferredMinAgeText,
                             onValueChange = { preferredMinAgeText = it.filter(Char::isDigit).take(3) },
-                            label = { Text("Min Age (18+)", color = TextMuted, fontSize = 11.sp) },
+                            label = { Text("Min Age (18+)", color = palette.textMuted, fontSize = 11.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextWhite, unfocusedTextColor = TextWhite, focusedBorderColor = GoldAccent, unfocusedBorderColor = OutlineSubtle)
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = GoldAccent, unfocusedBorderColor = palette.outline)
                         )
                         OutlinedTextField(
                             value = preferredMaxAgeText,
                             onValueChange = { preferredMaxAgeText = it.filter(Char::isDigit).take(3) },
-                            label = { Text("Max Age", color = TextMuted, fontSize = 11.sp) },
+                            label = { Text("Max Age", color = palette.textMuted, fontSize = 11.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextWhite, unfocusedTextColor = TextWhite, focusedBorderColor = GoldAccent, unfocusedBorderColor = OutlineSubtle)
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = GoldAccent, unfocusedBorderColor = palette.outline)
                         )
                     }
 
-                    HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.4f))
+                    HorizontalDivider(color = palette.outline.copy(alpha = 0.4f))
                     PrivacyToggleRow("Hide me from member discovery", hideFromDiscovery) { hideFromDiscovery = it }
                     PrivacyToggleRow("Hide my online status dot", hideOnlineStatus) { hideOnlineStatus = it }
                     PrivacyToggleRow("Hide my age on cards", hideAge) { hideAge = it }
@@ -927,17 +974,17 @@ fun OwnProfileTab(
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = palette.card),
-                border = BorderStroke(1.dp, OutlineSubtle),
+                border = BorderStroke(1.dp, palette.outline),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("own_call_notification_settings_card")
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("CALL PRIVACY & NOTIFICATIONS", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("CALL PRIVACY & NOTIFICATIONS", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     PrivacyToggleRow("Allow direct audio & video calls", directCallsEnabled) {
                         directCallsEnabled = it
                     }
-                    Text("Who can call me:", color = TextMuted, fontSize = 11.sp)
+                    Text("Who can call me:", color = palette.textMuted, fontSize = 11.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         CallPermissionMode.entries.forEach { mode ->
                             FilterChip(
@@ -960,8 +1007,8 @@ fun OwnProfileTab(
                         Text("Save Call Privacy", color = GoldLight, fontWeight = FontWeight.Bold)
                     }
 
-                    HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.4f))
-                    Text("IN-APP NOTIFICATION ALERTS", color = GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    HorizontalDivider(color = palette.outline.copy(alpha = 0.4f))
+                    Text("IN-APP NOTIFICATION ALERTS", color = accentHeader, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     PrivacyToggleRow("New private chat messages & waves", notifPrefs.chatMessagesEnabled) {
                         notifPrefs = notifPrefs.copy(chatMessagesEnabled = it)
                     }
@@ -1006,7 +1053,7 @@ fun OwnProfileTab(
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = palette.card),
-                border = BorderStroke(1.dp, OutlineSubtle)
+                border = BorderStroke(1.dp, palette.outline)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (uiState.isOwnerCandidate) {
@@ -1029,19 +1076,19 @@ fun OwnProfileTab(
                             .testTag("profile_safety_guidelines_button"),
                         border = BorderStroke(1.dp, OutlineGold)
                     ) {
-                        Icon(imageVector = Icons.Default.Security, contentDescription = null, tint = GoldLight)
+                        Icon(imageVector = Icons.Default.Security, contentDescription = null, tint = accentHeader)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Community Safety Guidelines", color = GoldLight, fontWeight = FontWeight.SemiBold)
+                        Text("Community Safety Guidelines", color = accentHeader, fontWeight = FontWeight.SemiBold)
                     }
 
                     OutlinedButton(
                         onClick = onOpenBlockedUsers,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        border = BorderStroke(1.dp, OutlineSubtle)
+                        border = BorderStroke(1.dp, palette.outline)
                     ) {
-                        Icon(imageVector = Icons.Default.Block, contentDescription = null, tint = TextMuted)
+                        Icon(imageVector = Icons.Default.Block, contentDescription = null, tint = palette.textMuted)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Blocked Users (${uiState.myBlockedUserIds.size})", color = TextWhite)
+                        Text("Blocked Users (${uiState.myBlockedUserIds.size})", color = palette.textPrimary)
                     }
 
                     Button(
@@ -1074,9 +1121,9 @@ fun OwnProfileTab(
                             .testTag("profile_watch_rewarded_ad_button"),
                         border = BorderStroke(1.dp, OutlineGold)
                     ) {
-                        Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = GoldLight)
+                        Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = accentHeader)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Watch Ad (+1 ⭐) • Credits: $rewardCredits", color = GoldLight)
+                        Text("Watch Ad (+1 ⭐) • Credits: $rewardCredits", color = accentHeader)
                     }
 
                     val isCheckingUpdate = appUpdateState is AppUpdateCheckState.Checking
@@ -1099,9 +1146,9 @@ fun OwnProfileTab(
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        color = MatteBlackSurfaceVariant,
+                        color = palette.surfaceVariant,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, OutlineSubtle)
+                        border = BorderStroke(1.dp, palette.outline)
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -1109,7 +1156,7 @@ fun OwnProfileTab(
                         ) {
                             Text(
                                 text = updateStatusText,
-                                color = if (appUpdateState is AppUpdateCheckState.UpdateAvailable) GoldLight else TextMuted,
+                                color = if (appUpdateState is AppUpdateCheckState.UpdateAvailable) accentHeader else palette.textMuted,
                                 fontSize = 11.sp
                             )
                             if (appUpdateState is AppUpdateCheckState.UpdateAvailable) {
@@ -1141,7 +1188,7 @@ fun OwnProfileTab(
                                         .testTag("profile_check_update_button"),
                                     border = BorderStroke(1.dp, OutlineGold)
                                 ) {
-                                    Icon(imageVector = Icons.Default.SystemUpdate, contentDescription = null, tint = GoldLight)
+                                    Icon(imageVector = Icons.Default.SystemUpdate, contentDescription = null, tint = accentHeader)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (isCheckingUpdate) {
@@ -1149,7 +1196,7 @@ fun OwnProfileTab(
                                         } else {
                                             stringResource(R.string.app_update_check_cta)
                                         },
-                                        color = GoldLight
+                                        color = accentHeader
                                     )
                                 }
                             }
@@ -1161,9 +1208,9 @@ fun OwnProfileTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         TextButton(onClick = onSignOut) {
-                            Icon(imageVector = Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                            Icon(imageVector = Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Sign Out", color = TextWhite)
+                            Text("Sign Out", color = palette.textPrimary)
                         }
                         TextButton(onClick = onDeleteAccount) {
                             Icon(imageVector = Icons.Default.DeleteForever, contentDescription = null, tint = AlertRed, modifier = Modifier.size(16.dp))

@@ -81,6 +81,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.UserProfile
 import com.example.ui.localization.SOGO_COMMON_COUNTRIES
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
+import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyDark
 import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.MatteBlackCard
@@ -329,7 +330,9 @@ fun MemberProfileSetupScreen(
 
     var imageLoadFailed by remember(photoUrl) { mutableStateOf(false) }
 
-    val photoPickerController = rememberProfilePhotoPickerController { dataUri ->
+    val photoPickerController = rememberProfilePhotoPickerController(
+        cropAspect = PhotoCropAspect.PROFILE_CIRCLE
+    ) { dataUri ->
         localErrorMessage = null
         imageLoadFailed = false
         photoUrl = dataUri
@@ -514,7 +517,7 @@ fun MemberProfileSetupScreen(
                 OutlinedButton(
                     onClick = { photoPickerController.launchGalleryPicker() },
                     enabled = !isPhotoBusy,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PhilippineGold),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentHeader),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -537,7 +540,7 @@ fun MemberProfileSetupScreen(
                 OutlinedButton(
                     onClick = { photoPickerController.launchCameraCapture() },
                     enabled = !isPhotoBusy,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PhilippineGold),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentHeader),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -574,7 +577,7 @@ fun MemberProfileSetupScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = displayedPhotoError,
-                    color = Color(0xFFFF8A80),
+                    color = AlertRed,
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center
                 )
@@ -583,7 +586,7 @@ fun MemberProfileSetupScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Or tap a quick avatar preset below",
-                color = SecondaryMuted,
+                color = palette.textMuted,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
             )
@@ -602,7 +605,7 @@ fun MemberProfileSetupScreen(
                             .clip(CircleShape)
                             .border(
                                 width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) PhilippineGold else Color.Gray,
+                                color = if (isSelected) PhilippineGold else palette.outline,
                                 shape = CircleShape
                             )
                             .clickable(enabled = !isPhotoBusy) {
@@ -630,12 +633,12 @@ fun MemberProfileSetupScreen(
                 label = { Text("Display Name") },
                 placeholder = { Text("e.g., Maya Morales") },
                 leadingIcon = {
-                    Icon(Icons.Default.Person, contentDescription = null, tint = PhilippineGold)
+                    Icon(Icons.Default.Person, contentDescription = null, tint = accentHeader)
                 },
                 supportingText = {
                     Text(
                         text = "${displayName.length}/50",
-                        color = SecondaryMuted,
+                        color = palette.textMuted,
                         fontSize = 11.sp,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.End
@@ -644,11 +647,11 @@ fun MemberProfileSetupScreen(
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PhilippineGold,
-                    unfocusedBorderColor = Color.DarkGray,
-                    focusedTextColor = OffWhiteText,
-                    unfocusedTextColor = OffWhiteText,
-                    focusedLabelColor = PhilippineGold,
-                    unfocusedLabelColor = SecondaryMuted
+                    unfocusedBorderColor = palette.outline,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedLabelColor = accentHeader,
+                    unfocusedLabelColor = palette.textMuted
                 ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -660,7 +663,7 @@ fun MemberProfileSetupScreen(
 
             // Birthday and Automatically Calculated Age (Requirement 2)
             Card(
-                colors = CardDefaults.cardColors(containerColor = MatteBlackSurface),
+                colors = CardDefaults.cardColors(containerColor = palette.surface),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -669,13 +672,13 @@ fun MemberProfileSetupScreen(
                         Icon(
                             imageVector = Icons.Default.Cake,
                             contentDescription = null,
-                            tint = PhilippineGold,
+                            tint = accentHeader,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Birthday & Age Verification (18+ Mandatory)",
-                            color = PhilippineGold,
+                            color = accentHeader,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -778,7 +781,7 @@ fun MemberProfileSetupScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Gender",
-                    color = PhilippineGold,
+                    color = accentHeader,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -796,8 +799,8 @@ fun MemberProfileSetupScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PhilippineGold,
                                 selectedLabelColor = Color.Black,
-                                containerColor = MatteBlackSurface,
-                                labelColor = OffWhiteText
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -812,7 +815,7 @@ fun MemberProfileSetupScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Relationship Status",
-                    color = PhilippineGold,
+                    color = accentHeader,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -831,13 +834,13 @@ fun MemberProfileSetupScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = BurgundyDark,
                                 selectedLabelColor = PhilippineGold,
-                                containerColor = MatteBlackSurface,
-                                labelColor = OffWhiteText
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
-                                borderColor = if (isSelected) PhilippineGold else Color.DarkGray
+                                borderColor = if (isSelected) PhilippineGold else palette.outline
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
@@ -851,7 +854,7 @@ fun MemberProfileSetupScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Looking For",
-                    color = PhilippineGold,
+                    color = accentHeader,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -870,8 +873,8 @@ fun MemberProfileSetupScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PhilippineGold,
                                 selectedLabelColor = Color.Black,
-                                containerColor = MatteBlackSurface,
-                                labelColor = OffWhiteText
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
@@ -892,15 +895,15 @@ fun MemberProfileSetupScreen(
                     label = { Text("Country") },
                     singleLine = true,
                     leadingIcon = {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = PhilippineGold)
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = accentHeader)
                     },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = PhilippineGold,
-                        unfocusedBorderColor = Color.DarkGray,
-                        focusedTextColor = OffWhiteText,
-                        unfocusedTextColor = OffWhiteText,
-                        focusedLabelColor = PhilippineGold,
-                        unfocusedLabelColor = SecondaryMuted
+                        unfocusedBorderColor = palette.outline,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedLabelColor = accentHeader,
+                        unfocusedLabelColor = palette.textMuted
                     ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f)
@@ -1055,13 +1058,13 @@ fun MemberProfileSetupScreen(
                     Icon(
                         imageVector = Icons.Default.Psychology,
                         contentDescription = null,
-                        tint = PhilippineGold,
+                        tint = accentHeader,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Personality",
-                        color = PhilippineGold,
+                        color = accentHeader,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1081,13 +1084,13 @@ fun MemberProfileSetupScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = BurgundyDark,
                                 selectedLabelColor = PhilippineGold,
-                                containerColor = MatteBlackSurface,
-                                labelColor = OffWhiteText
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
-                                borderColor = if (isSelected) PhilippineGold else Color.DarkGray
+                                borderColor = if (isSelected) PhilippineGold else palette.outline
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
@@ -1103,13 +1106,13 @@ fun MemberProfileSetupScreen(
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
-                        tint = PhilippineGold,
+                        tint = accentHeader,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Interests & Passions",
-                        color = PhilippineGold,
+                        color = accentHeader,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1135,8 +1138,8 @@ fun MemberProfileSetupScreen(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PhilippineGold,
                                 selectedLabelColor = Color.Black,
-                                containerColor = MatteBlackSurface,
-                                labelColor = OffWhiteText
+                                containerColor = palette.surface,
+                                labelColor = palette.textPrimary
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
@@ -1156,17 +1159,17 @@ fun MemberProfileSetupScreen(
                 maxLines = 5,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PhilippineGold,
-                    unfocusedBorderColor = Color.DarkGray,
-                    focusedTextColor = OffWhiteText,
-                    unfocusedTextColor = OffWhiteText,
-                    focusedLabelColor = PhilippineGold,
-                    unfocusedLabelColor = SecondaryMuted
+                    unfocusedBorderColor = palette.outline,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedLabelColor = accentHeader,
+                    unfocusedLabelColor = palette.textMuted
                 ),
                 shape = RoundedCornerShape(16.dp),
                 supportingText = {
                     Text(
                         text = "${aboutMe.length}/500",
-                        color = SecondaryMuted,
+                        color = palette.textMuted,
                         fontSize = 11.sp,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.End
@@ -1189,13 +1192,13 @@ fun MemberProfileSetupScreen(
                 Icon(
                     imageVector = Icons.Default.Security,
                     contentDescription = null,
-                    tint = PhilippineGold,
+                    tint = accentHeader,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Your email address and precise GPS coordinates are never made public.",
-                    color = SecondaryMuted,
+                    color = palette.textMuted,
                     fontSize = 11.sp
                 )
             }
@@ -1325,6 +1328,7 @@ private fun MonthDropdown(
     onMonthSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
     val monthNames = listOf(
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
@@ -1344,9 +1348,9 @@ private fun MonthDropdown(
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = PhilippineGold,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedTextColor = OffWhiteText,
-                unfocusedTextColor = OffWhiteText
+                unfocusedBorderColor = palette.outline,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary
             ),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -1354,11 +1358,11 @@ private fun MonthDropdown(
         ExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.background(MatteBlackSurface)
+            modifier = Modifier.background(palette.surface)
         ) {
             monthNames.forEachIndexed { index, name ->
                 DropdownMenuItem(
-                    text = { Text(name, color = OffWhiteText) },
+                    text = { Text(name, color = palette.textPrimary) },
                     onClick = {
                         onMonthSelected(index + 1)
                         expanded = false
@@ -1377,6 +1381,7 @@ private fun DayDropdown(
     onDaySelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
     var expanded by remember { mutableStateOf(false) }
 
     ExposedDropdownMenuBox(
@@ -1392,9 +1397,9 @@ private fun DayDropdown(
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = PhilippineGold,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedTextColor = OffWhiteText,
-                unfocusedTextColor = OffWhiteText
+                unfocusedBorderColor = palette.outline,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary
             ),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -1402,11 +1407,11 @@ private fun DayDropdown(
         ExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.background(MatteBlackSurface)
+            modifier = Modifier.background(palette.surface)
         ) {
             (1..maxDays).forEach { day ->
                 DropdownMenuItem(
-                    text = { Text(day.toString(), color = OffWhiteText) },
+                    text = { Text(day.toString(), color = palette.textPrimary) },
                     onClick = {
                         onDaySelected(day)
                         expanded = false
@@ -1424,6 +1429,7 @@ private fun YearDropdown(
     onYearSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
     val years = remember { (currentYear - 80..currentYear - 10).toList().reversed() }
     var expanded by remember { mutableStateOf(false) }
@@ -1441,9 +1447,9 @@ private fun YearDropdown(
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = PhilippineGold,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedTextColor = OffWhiteText,
-                unfocusedTextColor = OffWhiteText
+                unfocusedBorderColor = palette.outline,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary
             ),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -1451,11 +1457,11 @@ private fun YearDropdown(
         ExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.background(MatteBlackSurface)
+            modifier = Modifier.background(palette.surface)
         ) {
             years.forEach { yr ->
                 DropdownMenuItem(
-                    text = { Text(yr.toString(), color = OffWhiteText) },
+                    text = { Text(yr.toString(), color = palette.textPrimary) },
                     onClick = {
                         onYearSelected(yr)
                         expanded = false

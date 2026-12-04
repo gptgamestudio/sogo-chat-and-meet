@@ -16,18 +16,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -64,6 +63,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -115,6 +115,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -183,6 +184,9 @@ fun ProfileAndChatScreen(
     onStartAudioCall: () -> Unit = {},
     onStartVideoCall: () -> Unit = {},
     targetLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {},
     onBlockMember: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
@@ -204,6 +208,7 @@ fun ProfileAndChatScreen(
     var showEmojiDrawer by remember { mutableStateOf(false) }
     var showIcebreakers by remember { mutableStateOf(false) }
     var showMessageSearch by remember { mutableStateOf(false) }
+    var showMessageAppearanceDialog by remember { mutableStateOf(false) }
     var lightboxImageUrl by remember { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showBlockConfirmDialog by remember { mutableStateOf(false) }
@@ -304,15 +309,27 @@ fun ProfileAndChatScreen(
         )
     }
 
+    if (showMessageAppearanceDialog) {
+        MessageAppearanceDialog(
+            currentConfig = messageAppearance,
+            onDismiss = { showMessageAppearanceDialog = false },
+            onResetDefault = onResetMessageAppearance,
+            onSave = { updated ->
+                onSaveMessageAppearance(updated)
+                showMessageAppearanceDialog = false
+            }
+        )
+    }
+
     // Block Confirmation Dialog
     if (showBlockConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showBlockConfirmDialog = false },
-            title = { Text("Block ${partner.displayName}?", color = TextWhite) },
+            title = { Text("Block ${partner.displayName}?", color = palette.textPrimary) },
             text = {
                 Text(
                     "You will no longer receive messages or see each other's profile on SOGO CHAT. This member will be blocked immediately.",
-                    color = TextMuted
+                    color = palette.textMuted
                 )
             },
             confirmButton = {
@@ -331,10 +348,10 @@ fun ProfileAndChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showBlockConfirmDialog = false }) {
-                    Text("Cancel", color = TextMuted)
+                    Text("Cancel", color = palette.textMuted)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
@@ -342,10 +359,10 @@ fun ProfileAndChatScreen(
     if (showReportDialog) {
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
-            title = { Text("Report Member", color = TextWhite) },
+            title = { Text("Report Member", color = palette.textPrimary) },
             text = {
                 Column {
-                    Text("Why are you reporting this user?", color = TextMuted, fontSize = 13.sp)
+                    Text("Why are you reporting this user?", color = palette.textMuted, fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(10.dp))
                     listOf(
                         "Inappropriate messages or behavior",
@@ -364,24 +381,24 @@ fun ProfileAndChatScreen(
                             Icon(
                                 imageVector = if (reportReason == r) Icons.Default.Check else Icons.Default.Report,
                                 contentDescription = null,
-                                tint = if (reportReason == r) GoldAccent else TextDim,
+                                tint = if (reportReason == r) palette.gold else palette.textDim,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(r, color = if (reportReason == r) GoldLight else TextWhite, fontSize = 12.sp)
+                            Text(r, color = if (reportReason == r) accentHeader else palette.textPrimary, fontSize = 12.sp)
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = reportDetails,
                         onValueChange = { reportDetails = it },
-                        placeholder = { Text("Additional details...", color = TextDim, fontSize = 12.sp) },
+                        placeholder = { Text("Additional details...", color = palette.textDim, fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth().height(80.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TextWhite,
-                            unfocusedTextColor = TextWhite,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
                             focusedBorderColor = GoldAccent,
-                            unfocusedBorderColor = OutlineSubtle
+                            unfocusedBorderColor = palette.outline
                         )
                     )
                 }
@@ -400,10 +417,10 @@ fun ProfileAndChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showReportDialog = false }) {
-                    Text("Cancel", color = TextMuted)
+                    Text("Cancel", color = palette.textMuted)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
@@ -411,11 +428,11 @@ fun ProfileAndChatScreen(
     if (uiState.reportSubmitted) {
         AlertDialog(
             onDismissRequest = { viewModel.clearReportSubmitted() },
-            title = { Text("Report Submitted", color = GoldLight) },
+            title = { Text("Report Submitted", color = accentHeader) },
             text = {
                 Text(
                     "Thank you for helping keep SOGO CHAT safe. Your report about ${partner.displayName} has been recorded for review. You can also block this member immediately.",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 13.sp
                 )
             },
@@ -436,10 +453,10 @@ fun ProfileAndChatScreen(
                     onClick = { viewModel.clearReportSubmitted() },
                     modifier = Modifier.testTag("report_submitted_done_button")
                 ) {
-                    Text("Done", color = GoldLight)
+                    Text("Done", color = accentHeader)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
@@ -459,31 +476,31 @@ fun ProfileAndChatScreen(
                     Icon(
                         imageVector = Icons.Default.Flag,
                         contentDescription = null,
-                        tint = GoldAccent,
+                        tint = palette.gold,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Report Content for Moderation", color = TextWhite, fontSize = 17.sp)
+                    Text("Report Content for Moderation", color = palette.textPrimary, fontSize = 17.sp)
                 }
             },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         text = "Flagged message (${flaggedMessage.type}):",
-                        color = GoldLight,
+                        color = accentHeader,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = MatteBlackSurfaceVariant,
-                        border = BorderStroke(1.dp, OutlineSubtle),
+                        color = palette.surfaceVariant,
+                        border = BorderStroke(1.dp, palette.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = flaggedMessage.content.ifBlank { "[${flaggedMessage.type}]" },
-                            color = TextWhite,
+                            color = palette.textPrimary,
                             fontSize = 12.sp,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
@@ -495,7 +512,7 @@ fun ProfileAndChatScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Switch flagged message:",
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 11.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -507,15 +524,15 @@ fun ProfileAndChatScreen(
                                 val isSelected = candidate.messageId == flaggedMessage.messageId
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) BurgundyPrimary else MatteBlackSurfaceVariant,
-                                    border = BorderStroke(1.dp, if (isSelected) GoldAccent else OutlineSubtle),
+                                    color = if (isSelected) BurgundyPrimary else palette.surfaceVariant,
+                                    border = BorderStroke(1.dp, if (isSelected) GoldAccent else palette.outline),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { pendingContentReportMessage = candidate }
                                 ) {
                                     Text(
                                         text = candidate.content.take(18).ifBlank { candidate.type },
-                                        color = if (isSelected) GoldLight else TextMuted,
+                                        color = if (isSelected) GoldLight else palette.textMuted,
                                         fontSize = 11.sp,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
@@ -525,7 +542,7 @@ fun ProfileAndChatScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("Reason for moderation review:", color = TextMuted, fontSize = 12.sp)
+                    Text("Reason for moderation review:", color = palette.textMuted, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(6.dp))
                     listOf(
                         "Harassment or abusive language",
@@ -544,13 +561,13 @@ fun ProfileAndChatScreen(
                             Icon(
                                 imageVector = if (contentReportReason == reasonOption) Icons.Default.Check else Icons.Default.Flag,
                                 contentDescription = null,
-                                tint = if (contentReportReason == reasonOption) GoldAccent else TextDim,
+                                tint = if (contentReportReason == reasonOption) palette.gold else palette.textDim,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = reasonOption,
-                                color = if (contentReportReason == reasonOption) GoldLight else TextWhite,
+                                color = if (contentReportReason == reasonOption) accentHeader else palette.textPrimary,
                                 fontSize = 12.sp
                             )
                         }
@@ -559,16 +576,16 @@ fun ProfileAndChatScreen(
                     OutlinedTextField(
                         value = contentReportDetails,
                         onValueChange = { contentReportDetails = it },
-                        placeholder = { Text("Optional context for moderation team...", color = TextDim, fontSize = 12.sp) },
+                        placeholder = { Text("Optional context for moderation team...", color = palette.textDim, fontSize = 12.sp) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(76.dp)
                             .testTag("content_report_details_input"),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TextWhite,
-                            unfocusedTextColor = TextWhite,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
                             focusedBorderColor = GoldAccent,
-                            unfocusedBorderColor = OutlineSubtle
+                            unfocusedBorderColor = palette.outline
                         )
                     )
                 }
@@ -595,21 +612,21 @@ fun ProfileAndChatScreen(
                     enabled = !uiState.isSubmittingContentReport,
                     onClick = { pendingContentReportMessage = null }
                 ) {
-                    Text("Cancel", color = TextMuted)
+                    Text("Cancel", color = palette.textMuted)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
     if (uiState.contentReportSubmitted) {
         AlertDialog(
             onDismissRequest = { viewModel.clearContentReportSubmitted() },
-            title = { Text("Content Flagged for Review", color = GoldLight) },
+            title = { Text("Content Flagged for Review", color = accentHeader) },
             text = {
                 Text(
                     text = "Thank you for reporting this message. It has been queued in the content_reports collection for review by the moderation team.",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 13.sp
                 )
             },
@@ -630,10 +647,10 @@ fun ProfileAndChatScreen(
                     onClick = { viewModel.clearContentReportSubmitted() },
                     modifier = Modifier.testTag("content_report_done_button")
                 ) {
-                    Text("Done", color = GoldLight)
+                    Text("Done", color = accentHeader)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
@@ -763,24 +780,32 @@ fun ProfileAndChatScreen(
                     DropdownMenu(
                         expanded = showOverflowMenu,
                         onDismissRequest = { showOverflowMenu = false },
-                        modifier = Modifier.background(MatteBlackSurface)
+                        modifier = Modifier.background(palette.surface)
                     ) {
                         DropdownMenuItem(
-                            text = { Text("View Full Profile", color = TextWhite) },
+                            text = { Text("View Full Profile", color = palette.textPrimary) },
                             onClick = {
                                 showOverflowMenu = false
                                 selectedTab = 0
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Open Private Chat", color = TextWhite) },
+                            text = { Text("Open Private Chat", color = palette.textPrimary) },
                             onClick = {
                                 showOverflowMenu = false
                                 selectedTab = 1
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Community Safety Guidelines", color = GoldLight) },
+                            text = { Text("Chat Text & Color", color = accentHeader, fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier.testTag("chat_menu_appearance"),
+                            onClick = {
+                                showOverflowMenu = false
+                                showMessageAppearanceDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Community Safety Guidelines", color = accentHeader) },
                             modifier = Modifier.testTag("chat_menu_safety_guidelines"),
                             onClick = {
                                 showOverflowMenu = false
@@ -788,7 +813,7 @@ fun ProfileAndChatScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Report Member", color = GoldAccent) },
+                            text = { Text("Report Member", color = palette.gold) },
                             onClick = {
                                 showOverflowMenu = false
                                 showReportDialog = true
@@ -837,8 +862,8 @@ fun ProfileAndChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             // Screen 2 Segmented Navigation: Full Profile vs Private Chat
             TabRow(
@@ -975,8 +1000,8 @@ fun ProfileAndChatScreen(
             }
             if (!uiState.isBlocked) {
                 Surface(
-                    color = MatteBlackSurfaceVariant.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, OutlineSubtle),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -994,33 +1019,46 @@ fun ProfileAndChatScreen(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .clickable { showSafetyGuidelinesDialog = true }
-                                .padding(end = 8.dp)
+                                .padding(end = 6.dp)
                                 .testTag("chat_safety_tips_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Security,
                                 contentDescription = "View Community Safety Guidelines",
-                                tint = GoldAccent,
+                                tint = palette.gold,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Column {
                                 Text(
-                                    text = "Moderation protection active",
-                                    color = TextMuted,
+                                    text = "Moderation active",
+                                    color = palette.textMuted,
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Tap for Safety Guidelines & Tips",
-                                    color = GoldLight,
+                                    text = "Safety Guidelines & Tips",
+                                    color = accentHeader,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = { showMessageAppearanceDialog = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("chat_appearance_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Customize chat font size and color",
+                                tint = accentHeader,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         IconButton(
                             onClick = { showMessageSearch = !showMessageSearch },
@@ -1047,7 +1085,7 @@ fun ProfileAndChatScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("chat_report_content_button"),
                             shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.7f))
                         ) {
                             Icon(
@@ -1056,9 +1094,9 @@ fun ProfileAndChatScreen(
                                 tint = AlertRed,
                                 modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Report Content",
+                                text = "Report",
                                 color = accentHeader,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1271,14 +1309,14 @@ fun ProfileAndChatScreen(
                                     Spacer(modifier = Modifier.height(12.dp))
                                     Text(
                                         text = "User Blocked",
-                                        color = TextWhite,
+                                        color = palette.textPrimary,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = "Incoming chat messages and profile discovery for ${partner.displayName} are blocked in Firestore.",
-                                        color = TextMuted,
+                                        color = palette.textMuted,
                                         fontSize = 12.sp,
                                         textAlign = TextAlign.Center
                                     )
@@ -1297,27 +1335,27 @@ fun ProfileAndChatScreen(
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = MatteBlackSurfaceVariant,
+                                            color = palette.surfaceVariant,
                                             modifier = Modifier.size(56.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Security,
                                                 contentDescription = null,
-                                                tint = GoldAccent,
+                                                tint = palette.gold,
                                                 modifier = Modifier.padding(14.dp)
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(12.dp))
                                         Text(
                                             text = "Private End-to-End Chat",
-                                            color = TextWhite,
+                                            color = palette.textPrimary,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = "Say kumusta to ${partner.displayName}! Messages are private and securely stored.",
-                                            color = TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 12.sp,
                                             textAlign = TextAlign.Center
                                         )
@@ -1346,13 +1384,13 @@ fun ProfileAndChatScreen(
                                         if (uiState.isLoadingOlderMessages) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(16.dp),
-                                                color = GoldLight,
+                                                color = accentHeader,
                                                 strokeWidth = 2.dp
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Loading earlier messages...", color = GoldLight, fontSize = 12.sp)
+                                            Text("Loading earlier messages...", color = accentHeader, fontSize = 12.sp)
                                         } else {
-                                            Text("Load earlier messages", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Load earlier messages", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -1366,6 +1404,7 @@ fun ProfileAndChatScreen(
                                 isFromMe = msg.senderId != partner.userId,
                                 currentUserId = currentUid,
                                 partnerName = partner.displayName,
+                                messageAppearance = messageAppearance,
                                 translatedText = uiState.translatedMessagesById[msg.messageId],
                                 isTranslating = uiState.translatingMessageIds.contains(msg.messageId),
                                 translationError = uiState.translationErrorsById[msg.messageId],
@@ -1437,8 +1476,8 @@ fun ProfileAndChatScreen(
 
             if (uiState.isBlocked) {
                 Surface(
-                    color = MatteBlackSurface,
-                    border = BorderStroke(1.dp, OutlineSubtle),
+                    color = palette.surface,
+                    border = BorderStroke(1.dp, palette.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("blocked_chat_footer")
@@ -1457,7 +1496,7 @@ fun ProfileAndChatScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Messaging is disabled while this user is blocked.",
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -1474,7 +1513,7 @@ fun ProfileAndChatScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MatteBlackSurfaceVariant,
+                            color = palette.surfaceVariant,
                             border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f))
                         ) {
                             Row(
@@ -1490,7 +1529,7 @@ fun ProfileAndChatScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "${partner.displayName} is typing...",
-                                    color = GoldLight,
+                                    color = accentHeader,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -1653,14 +1692,19 @@ fun MemberProfileDetailsView(
     var showCancelPendingDialog by remember { mutableStateOf(false) }
     var showUnfriendDialog by remember { mutableStateOf(false) }
 
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
+    val isPrivacyRestricted = partner.profilePrivacy.equals("FRIENDS_ONLY", ignoreCase = true) &&
+        friendStatus != FriendStatus.FRIENDS
+
     if (showCancelPendingDialog) {
         AlertDialog(
             onDismissRequest = { showCancelPendingDialog = false },
-            title = { Text("Friend Request Pending", color = TextWhite) },
+            title = { Text("Friend Request Pending", color = palette.textPrimary) },
             text = {
                 Text(
                     "Your friend request to ${partner.displayName} is pending acceptance. Would you like to cancel it?",
-                    color = TextMuted
+                    color = palette.textMuted
                 )
             },
             confirmButton = {
@@ -1676,21 +1720,21 @@ fun MemberProfileDetailsView(
             },
             dismissButton = {
                 TextButton(onClick = { showCancelPendingDialog = false }) {
-                    Text("Keep Pending", color = GoldLight)
+                    Text("Keep Pending", color = accentHeader)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
     if (showUnfriendDialog) {
         AlertDialog(
             onDismissRequest = { showUnfriendDialog = false },
-            title = { Text("Connected as Friends", color = TextWhite) },
+            title = { Text("Connected as Friends", color = palette.textPrimary) },
             text = {
                 Text(
                     "You and ${partner.displayName} are friends. Remove from your friends list?",
-                    color = TextMuted
+                    color = palette.textMuted
                 )
             },
             confirmButton = {
@@ -1706,17 +1750,12 @@ fun MemberProfileDetailsView(
             },
             dismissButton = {
                 TextButton(onClick = { showUnfriendDialog = false }) {
-                    Text("Keep Friend", color = GoldLight)
+                    Text("Keep Friend", color = accentHeader)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
-
-    val palette = LocalSogoPalette.current
-    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
-    val isPrivacyRestricted = partner.profilePrivacy.equals("FRIENDS_ONLY", ignoreCase = true) &&
-        friendStatus != FriendStatus.FRIENDS
 
     Box(
         modifier = Modifier
@@ -1764,7 +1803,7 @@ fun MemberProfileDetailsView(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     // Top Community & Presence Row
@@ -1799,10 +1838,10 @@ fun MemberProfileDetailsView(
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MatteBlackSurface,
+                            color = palette.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (!partner.hideOnlineStatus && partnerIsOnline) OnlineGreen else OutlineSubtle
+                                if (!partner.hideOnlineStatus && partnerIsOnline) OnlineGreen else palette.outline
                             )
                         ) {
                             MemberPresenceStatusRow(
@@ -1815,12 +1854,12 @@ fun MemberProfileDetailsView(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Centered Circular Profile Photo
                     Box(
                         contentAlignment = Alignment.BottomEnd,
-                        modifier = Modifier.size(120.dp)
+                        modifier = Modifier.size(116.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1831,7 +1870,7 @@ fun MemberProfileDetailsView(
                                     Brush.linearGradient(listOf(GoldLight, BurgundyPrimary, GoldAccent)),
                                     CircleShape
                                 )
-                                .background(MatteBlackSurface),
+                                .background(palette.surface),
                             contentAlignment = Alignment.Center
                         ) {
                             if (!partner.photoUrl.isNullOrBlank()) {
@@ -1847,7 +1886,7 @@ fun MemberProfileDetailsView(
                             } else {
                                 Text(
                                     text = partner.displayName.take(1).uppercase(),
-                                    color = GoldLight,
+                                    color = accentHeader,
                                     fontSize = 44.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1860,12 +1899,12 @@ fun MemberProfileDetailsView(
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(OnlineGreen)
-                                    .border(3.dp, MatteBlackCard, CircleShape)
+                                    .border(3.dp, palette.card, CircleShape)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Name, Age & Username
                     Text(
@@ -1874,7 +1913,7 @@ fun MemberProfileDetailsView(
                         } else {
                             "${partner.displayName}, ${partner.age}"
                         },
-                        color = TextWhite,
+                        color = palette.textPrimary,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
@@ -1884,7 +1923,7 @@ fun MemberProfileDetailsView(
 
                     Text(
                         text = "@$resolvedUsername",
-                        color = GoldAccent,
+                        color = accentHeader,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -1902,20 +1941,20 @@ fun MemberProfileDetailsView(
                         Icon(
                             imageVector = if (partner.hideLocation) Icons.Default.Lock else Icons.Default.Public,
                             contentDescription = null,
-                            tint = GoldAccent,
+                            tint = accentHeader,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = locationDisplay,
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "  •  ${partner.gender}",
-                            color = TextDim,
+                            color = palette.textDim,
                             fontSize = 13.sp
                         )
                     }
@@ -1970,15 +2009,15 @@ fun MemberProfileDetailsView(
                                 val isMutual = mutualInterests.any { it.equals(tag, ignoreCase = true) }
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (isMutual) OnlineGreen.copy(alpha = 0.14f) else MatteBlackSurfaceVariant,
+                                    color = if (isMutual) OnlineGreen.copy(alpha = 0.14f) else palette.surfaceVariant,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isMutual) OnlineGreen.copy(alpha = 0.7f) else OutlineSubtle
+                                        if (isMutual) OnlineGreen.copy(alpha = 0.7f) else palette.outline
                                     )
                                 ) {
                                     Text(
                                         text = if (isMutual) "★ $tag" else tag,
-                                        color = if (isMutual) OnlineGreen else TextMuted,
+                                        color = if (isMutual) OnlineGreen else palette.textMuted,
                                         fontSize = 11.sp,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                     )
@@ -2068,8 +2107,8 @@ fun MemberProfileDetailsView(
                                 FriendStatus.REQUEST_RECEIVED -> Icons.Default.Check
                             }
                             val friendTint = when (friendStatus) {
-                                FriendStatus.NONE -> GoldLight
-                                FriendStatus.REQUEST_SENT -> GoldAccent
+                                FriendStatus.NONE -> accentHeader
+                                FriendStatus.REQUEST_SENT -> palette.gold
                                 FriendStatus.FRIENDS,
                                 FriendStatus.REQUEST_RECEIVED -> OnlineGreen
                             }
@@ -2095,9 +2134,9 @@ fun MemberProfileDetailsView(
                                 shape = RoundedCornerShape(25.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = if (friendStatus == FriendStatus.REQUEST_SENT) {
-                                        MatteBlackSurfaceVariant
+                                        palette.surfaceVariant
                                     } else {
-                                        MatteBlackSurface
+                                        palette.surface
                                     },
                                     contentColor = friendTint
                                 ),
@@ -2160,12 +2199,12 @@ fun MemberProfileDetailsView(
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = OnlineGreen.copy(alpha = 0.22f),
                                     contentColor = OnlineGreen,
-                                    disabledContainerColor = MatteBlackSurfaceVariant,
-                                    disabledContentColor = TextDim
+                                    disabledContainerColor = palette.surfaceVariant,
+                                    disabledContentColor = palette.textDim
                                 ),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isBlocked) OutlineSubtle else OnlineGreen
+                                    if (isBlocked) palette.outline else OnlineGreen
                                 )
                             ) {
                                 Icon(
@@ -2204,15 +2243,15 @@ fun MemberProfileDetailsView(
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (isLiked) BurgundyPrimary else MatteBlackSurface,
-                        contentColor = if (isLiked) GoldLight else TextWhite
+                        containerColor = if (isLiked) BurgundyPrimary else palette.surface,
+                        contentColor = if (isLiked) GoldLight else palette.textPrimary
                     ),
-                    border = BorderStroke(1.dp, if (isLiked) GoldAccent else OutlineSubtle)
+                    border = BorderStroke(1.dp, if (isLiked) GoldAccent else palette.outline)
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = "Like profile",
-                        tint = if (isLiked) Color(0xFFFF4D6D) else GoldAccent,
+                        tint = if (isLiked) Color(0xFFFF4D6D) else palette.gold,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -2229,15 +2268,15 @@ fun MemberProfileDetailsView(
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (isFollowing) BurgundyDark else MatteBlackSurface,
-                        contentColor = if (isFollowing) GoldLight else TextWhite
+                        containerColor = if (isFollowing) BurgundyDark else palette.surface,
+                        contentColor = if (isFollowing) GoldLight else palette.textPrimary
                     ),
-                    border = BorderStroke(1.dp, if (isFollowing) GoldAccent else OutlineSubtle)
+                    border = BorderStroke(1.dp, if (isFollowing) GoldAccent else palette.outline)
                 ) {
                     Icon(
                         imageVector = if (isFollowing) Icons.Default.HowToReg else Icons.Default.PersonOutline,
                         contentDescription = "Follow member",
-                        tint = GoldAccent,
+                        tint = palette.gold,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -2254,15 +2293,15 @@ fun MemberProfileDetailsView(
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (isFavorited) BurgundyDark else MatteBlackSurface,
-                        contentColor = if (isFavorited) GoldLight else TextWhite
+                        containerColor = if (isFavorited) BurgundyDark else palette.surface,
+                        contentColor = if (isFavorited) GoldLight else palette.textPrimary
                     ),
-                    border = BorderStroke(1.dp, if (isFavorited) GoldAccent else OutlineSubtle)
+                    border = BorderStroke(1.dp, if (isFavorited) GoldAccent else palette.outline)
                 ) {
                     Icon(
                         imageVector = if (isFavorited) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = "Favorite member",
-                        tint = GoldLight,
+                        tint = if (isFavorited) GoldLight else accentHeader,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -2279,15 +2318,15 @@ fun MemberProfileDetailsView(
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = MatteBlackSurface,
+                        containerColor = palette.surface,
                         contentColor = OnlineGreen
                     ),
-                    border = BorderStroke(1.dp, if (isBlocked) OutlineSubtle else OnlineGreen.copy(alpha = 0.7f))
+                    border = BorderStroke(1.dp, if (isBlocked) palette.outline else OnlineGreen.copy(alpha = 0.7f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.WavingHand,
                         contentDescription = "Say Hi",
-                        tint = if (isBlocked) TextDim else OnlineGreen,
+                        tint = if (isBlocked) palette.textDim else OnlineGreen,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -2534,10 +2573,12 @@ private fun ProfileInfoChip(
     label: String,
     value: String
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MatteBlackSurface,
-        border = BorderStroke(1.dp, OutlineSubtle)
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.outline)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2545,13 +2586,13 @@ private fun ProfileInfoChip(
         ) {
             Text(
                 text = "$label: ",
-                color = GoldAccent,
+                color = accentHeader,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = value,
-                color = TextWhite,
+                color = palette.textPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -2566,6 +2607,7 @@ fun ChatMessageBubble(
     isFromMe: Boolean,
     currentUserId: String? = null,
     partnerName: String = "",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
     translatedText: String? = null,
     isTranslating: Boolean = false,
     translationError: String? = null,
@@ -2580,13 +2622,25 @@ fun ChatMessageBubble(
     val palette = LocalSogoPalette.current
     val strings = LocalSogoStrings.current
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
-    val bubbleColor = if (message.isDeleted) {
+    val defaultBubbleColor = if (message.isDeleted) {
         palette.surfaceVariant
     } else if (isFromMe) {
         BurgundyPrimary
     } else {
         palette.card
     }
+    val defaultTextColor = if (isFromMe) TextWhite else palette.textPrimary
+    val resolvedBubbleColors = if (message.isDeleted) {
+        ReadableBubbleColors(defaultBubbleColor, palette.textMuted, contrastAdjusted = false)
+    } else {
+        MessageAppearanceContrast.resolveReadableColors(
+            requestedTextColor = messageAppearance.resolveRequestedColor(),
+            defaultBubbleColor = defaultBubbleColor,
+            defaultTextColor = defaultTextColor
+        )
+    }
+    val bubbleColor = resolvedBubbleColors.bubbleBackground
+    val bubbleIsDark = bubbleColor.luminance() < 0.35f
     val shape = if (isFromMe) {
         RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
     } else {
@@ -2604,11 +2658,11 @@ fun ChatMessageBubble(
     if (showUnsendConfirm) {
         AlertDialog(
             onDismissRequest = { showUnsendConfirm = false },
-            title = { Text("Unsend Message?", color = TextWhite, fontWeight = FontWeight.Bold) },
+            title = { Text("Unsend Message?", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "This replaces the message content with \"Message unsent\" for both participants.",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 13.sp
                 )
             },
@@ -2627,10 +2681,10 @@ fun ChatMessageBubble(
             },
             dismissButton = {
                 TextButton(onClick = { showUnsendConfirm = false }) {
-                    Text("Cancel", color = GoldLight)
+                    Text("Cancel", color = accentHeader)
                 }
             },
-            containerColor = MatteBlackSurface
+            containerColor = palette.surface
         )
     }
 
@@ -2736,7 +2790,12 @@ fun ChatMessageBubble(
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
                             if (message.content.isNotBlank()) {
-                                Text(text = message.content, color = TextWhite, fontSize = 14.sp)
+                                Text(
+                                    text = message.content,
+                                    color = resolvedBubbleColors.textColor,
+                                    fontSize = messageAppearance.fontSize.fontSizeSp.sp,
+                                    lineHeight = messageAppearance.fontSize.lineHeightSp.sp
+                                )
                             }
                         }
                         "VOICE" -> {
@@ -2773,7 +2832,7 @@ fun ChatMessageBubble(
                                     Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = message.content,
-                                        color = if (isFromMe) GoldLight else TextMuted,
+                                        color = if (bubbleIsDark) GoldLight else palette.textMuted,
                                         fontSize = 11.sp
                                     )
                                 }
@@ -2789,9 +2848,9 @@ fun ChatMessageBubble(
                         else -> {
                             Text(
                                 text = message.content,
-                                color = if (isFromMe) TextWhite else palette.textPrimary,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
+                                color = resolvedBubbleColors.textColor,
+                                fontSize = messageAppearance.fontSize.fontSizeSp.sp,
+                                lineHeight = messageAppearance.fontSize.lineHeightSp.sp
                             )
                         }
                     }
@@ -2814,13 +2873,13 @@ fun ChatMessageBubble(
                                 ) {
                                     Text(
                                         text = "Translated",
-                                        color = accentHeader,
+                                        color = if (isFromMe) GoldLight else accentHeader,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = strings.hideTranslation,
-                                        color = palette.textMuted,
+                                        color = if (isFromMe) GoldLight.copy(alpha = 0.8f) else palette.textMuted,
                                         fontSize = 10.sp,
                                         modifier = Modifier
                                             .clickable { onHideTranslation() }
@@ -2831,8 +2890,8 @@ fun ChatMessageBubble(
                                 Text(
                                     text = translatedText,
                                     color = if (isFromMe) TextWhite else palette.textPrimary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp
+                                    fontSize = (messageAppearance.fontSize.fontSizeSp - 1f).coerceAtLeast(11f).sp,
+                                    lineHeight = (messageAppearance.fontSize.lineHeightSp - 2f).coerceAtLeast(16f).sp
                                 )
                             }
                         }
@@ -2857,7 +2916,7 @@ fun ChatMessageBubble(
                         if (!message.isDeleted && message.content.isNotBlank() && message.type in setOf("TEXT", "IMAGE") && translatedText.isNullOrBlank()) {
                             Text(
                                 text = if (isTranslating) strings.translating else strings.translateMessage,
-                                color = if (isFromMe) GoldLight else accentHeader,
+                                color = if (bubbleIsDark) GoldLight else BurgundyPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
@@ -2868,7 +2927,7 @@ fun ChatMessageBubble(
                         }
                         Text(
                             text = formattedTime,
-                            color = if (isFromMe) GoldLight.copy(alpha = 0.8f) else palette.textDim,
+                            color = if (bubbleIsDark) GoldLight.copy(alpha = 0.8f) else palette.textDim,
                             fontSize = 10.sp
                         )
                         if (isFromMe) {
@@ -2876,7 +2935,11 @@ fun ChatMessageBubble(
                             Icon(
                                 imageVector = if (message.isRead) Icons.Default.DoneAll else Icons.Default.Check,
                                 contentDescription = if (message.isRead) "Read" else "Sent",
-                                tint = if (message.isRead) GoldLight else TextDim,
+                                tint = when {
+                                    message.isRead && bubbleIsDark -> GoldLight
+                                    message.isRead -> BurgundyPrimary
+                                    else -> palette.textDim
+                                },
                                 modifier = Modifier.size(12.dp)
                             )
                         }
@@ -2894,7 +2957,7 @@ fun ChatMessageBubble(
                     Icon(
                         imageVector = Icons.Default.AddReaction,
                         contentDescription = "React with emoji",
-                        tint = if (myReaction != null) GoldAccent else TextDim,
+                        tint = if (myReaction != null) GoldAccent else palette.textDim,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -2925,8 +2988,8 @@ fun ChatMessageBubble(
                     val isMine = myReaction == emoji
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isMine) BurgundyPrimary else MatteBlackSurfaceVariant,
-                        border = BorderStroke(1.dp, if (isMine) GoldAccent else OutlineSubtle),
+                        color = if (isMine) BurgundyPrimary else palette.surfaceVariant,
+                        border = BorderStroke(1.dp, if (isMine) GoldAccent else palette.outline),
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onToggleReaction(emoji) }
@@ -2940,7 +3003,7 @@ fun ChatMessageBubble(
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "$count",
-                                    color = GoldLight,
+                                    color = if (isMine) GoldLight else accentHeader,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -2955,7 +3018,7 @@ fun ChatMessageBubble(
         AnimatedVisibility(visible = showReactionBar && !message.isDeleted) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MatteBlackSurface,
+                color = palette.surface,
                 border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
                 modifier = Modifier.padding(top = 4.dp)
             ) {
@@ -2970,7 +3033,7 @@ fun ChatMessageBubble(
                         val isMine = myReaction == emoji
                         Surface(
                             shape = CircleShape,
-                            color = if (isMine) BurgundyPrimary else MatteBlackSurfaceVariant,
+                            color = if (isMine) BurgundyPrimary else palette.surfaceVariant,
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
@@ -3108,6 +3171,8 @@ fun DatingIcebreakersBar(
     partnerName: String,
     onSelectPrompt: (String) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val firstName = partnerName.trim().substringBefore(" ").ifBlank { "there" }
     val prompts = listOf(
         "Kumusta $firstName! Coffee or milktea tayo soon? ☕",
@@ -3120,7 +3185,7 @@ fun DatingIcebreakersBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(BurgundyDark.copy(alpha = 0.55f))
+            .background(if (palette.isDark) BurgundyDark.copy(alpha = 0.55f) else palette.burgundyContainer)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("chat_icebreakers_bar"),
@@ -3129,7 +3194,7 @@ fun DatingIcebreakersBar(
         prompts.forEach { prompt ->
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MatteBlackSurfaceVariant,
+                color = palette.surfaceVariant,
                 border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
@@ -3137,7 +3202,7 @@ fun DatingIcebreakersBar(
             ) {
                 Text(
                     text = prompt,
-                    color = GoldLight,
+                    color = accentHeader,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
@@ -3150,6 +3215,8 @@ fun DatingIcebreakersBar(
 fun QuickStickersBar(
     onStickerSelected: (String) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val datingStickers = listOf(
         "Kumusta! 👋",
         "Tara kape? ☕",
@@ -3169,7 +3236,7 @@ fun QuickStickersBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MatteBlackSurface)
+            .background(palette.surface)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -3180,12 +3247,12 @@ fun QuickStickersBar(
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { onStickerSelected(sticker) },
                 shape = RoundedCornerShape(16.dp),
-                color = MatteBlackSurfaceVariant,
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(OutlineSubtle, OutlineGold)))
+                color = palette.surfaceVariant,
+                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(palette.outline, OutlineGold)))
             ) {
                 Text(
                     text = sticker,
-                    color = GoldLight,
+                    color = accentHeader,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
@@ -3204,9 +3271,11 @@ fun ChatInputBar(
     onTextChanged: (String) -> Unit,
     onSend: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MatteBlackSurface
+        color = palette.surface
     ) {
         Row(
             modifier = Modifier
@@ -3223,7 +3292,7 @@ fun ChatInputBar(
                 Icon(
                     imageVector = Icons.Default.EmojiEmotions,
                     contentDescription = if (isEmojiDrawerOpen) "Hide emojis" else "Open emoji picker",
-                    tint = if (isEmojiDrawerOpen) GoldLight else GoldAccent
+                    tint = if (isEmojiDrawerOpen) accentHeader else palette.gold
                 )
             }
 
@@ -3237,29 +3306,30 @@ fun ChatInputBar(
                 Icon(
                     imageVector = Icons.Default.AddPhotoAlternate,
                     contentDescription = "Send Photo",
-                    tint = if (isSending) TextDim else GoldAccent
+                    tint = if (isSending) palette.textDim else palette.gold
                 )
             }
 
-            // Text Input Field
+            // Text Input Field (multi-line up to 4 lines for comfortable composition)
             OutlinedTextField(
                 value = inputText,
                 onValueChange = onTextChanged,
-                placeholder = { Text("Type a private message...", color = TextDim, fontSize = 13.sp) },
+                placeholder = { Text("Type a private message...", color = palette.textDim, fontSize = 13.sp) },
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
                     .testTag("chat_message_input"),
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TextWhite,
-                    unfocusedTextColor = TextWhite,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
                     focusedBorderColor = GoldAccent,
-                    unfocusedBorderColor = OutlineSubtle,
-                    focusedContainerColor = MatteBlackSurfaceVariant,
-                    unfocusedContainerColor = MatteBlackSurfaceVariant
+                    unfocusedBorderColor = palette.outline,
+                    focusedContainerColor = palette.surfaceVariant,
+                    unfocusedContainerColor = palette.surfaceVariant
                 ),
-                singleLine = true
+                singleLine = false,
+                maxLines = 4
             )
 
             Spacer(modifier = Modifier.width(8.dp))
@@ -3271,14 +3341,14 @@ fun ChatInputBar(
                     .clip(CircleShape)
                     .clickable(enabled = inputText.isNotBlank() && !isSending, onClick = onSend)
                     .testTag("chat_send_button"),
-                color = if (inputText.isNotBlank() && !isSending) BurgundyPrimary else Color(0xFF2C2A33),
+                color = if (inputText.isNotBlank() && !isSending) BurgundyPrimary else palette.surfaceVariant,
                 shape = CircleShape
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send Message",
-                        tint = if (inputText.isNotBlank() && !isSending) GoldLight else TextDim,
+                        tint = if (inputText.isNotBlank() && !isSending) GoldLight else palette.textDim,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -3292,13 +3362,14 @@ fun ChatInputBar(
 fun ChatEmojiPickerDrawer(
     onEmojiSelected: (String) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
     var selectedCategory by remember { mutableIntStateOf(0) }
     val categories = SogoEmojiCatalog.categories
     val activeCategory = categories.getOrElse(selectedCategory) { categories.first() }
 
     Surface(
-        color = MatteBlackSurface,
-        border = BorderStroke(1.dp, OutlineSubtle),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.outline),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("chat_emoji_drawer")
@@ -3318,8 +3389,8 @@ fun ChatEmojiPickerDrawer(
                     val isCurrent = index == selectedCategory
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isCurrent) BurgundyPrimary else MatteBlackSurfaceVariant,
-                        border = BorderStroke(1.dp, if (isCurrent) GoldAccent else OutlineSubtle),
+                        color = if (isCurrent) BurgundyPrimary else palette.surfaceVariant,
+                        border = BorderStroke(1.dp, if (isCurrent) GoldAccent else palette.outline),
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(14.dp))
@@ -3333,7 +3404,7 @@ fun ChatEmojiPickerDrawer(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = category.title,
-                                color = if (isCurrent) GoldLight else TextMuted,
+                                color = if (isCurrent) GoldLight else palette.textMuted,
                                 fontSize = 11.sp,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
                             )
@@ -3358,7 +3429,7 @@ fun ChatEmojiPickerDrawer(
                     activeCategory.emojis.forEach { emoji ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MatteBlackSurfaceVariant,
+                            color = palette.surfaceVariant,
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
