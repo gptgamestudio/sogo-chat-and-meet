@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.SogoApplication
+import com.example.ads.findActivity
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyContainer
 import com.example.ui.theme.BurgundyDark
@@ -454,6 +459,10 @@ fun CommunitySafetyGuidelinesDialog(
                             )
                         }
                     }
+
+                    item(key = "safety_policy_links") {
+                        SafetyPolicyLinksCard()
+                    }
                 }
             }
         }
@@ -787,3 +796,89 @@ private fun SafetyQuickActionsCard(
         }
     }
 }
+
+@Composable
+private fun SafetyPolicyLinksCard() {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val adMobManager = remember(context) {
+        (context.applicationContext as? SogoApplication)?.adMobManager
+    }
+    val isPrivacyOptionsRequired by (adMobManager?.isPrivacyOptionsRequired?.collectAsState()
+        ?: remember { mutableStateOf(false) })
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MatteBlackSurface),
+        border = BorderStroke(1.dp, OutlineSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("safety_policy_links_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "OFFICIAL POLICIES & SUPPORT",
+                color = GoldAccent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+            Text(
+                text = "Review our hosted Privacy Policy and 18+ Terms of Service anytime.",
+                color = TextDim,
+                fontSize = 11.sp
+            )
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        uriHandler.openUri("https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("safety_privacy_policy_link_button"),
+                border = BorderStroke(1.dp, OutlineGold)
+            ) {
+                Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = GoldLight)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("View Privacy Policy", color = GoldLight, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        uriHandler.openUri("https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("safety_terms_link_button"),
+                border = BorderStroke(1.dp, OutlineSubtle)
+            ) {
+                Icon(imageVector = Icons.Default.Gavel, contentDescription = null, tint = GoldAccent)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("View Terms & Safety Policy", color = TextWhite, fontWeight = FontWeight.SemiBold)
+            }
+            if (isPrivacyOptionsRequired && activity != null && adMobManager != null) {
+                OutlinedButton(
+                    onClick = { adMobManager.showPrivacyOptionsForm(activity) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("safety_ad_privacy_choices_button"),
+                    border = BorderStroke(1.dp, OutlineGold)
+                ) {
+                    Icon(imageVector = Icons.Default.Security, contentDescription = null, tint = GoldLight)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ad Privacy Choices", color = GoldLight, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+

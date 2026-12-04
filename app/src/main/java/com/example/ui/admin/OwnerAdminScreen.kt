@@ -925,7 +925,7 @@ private fun FirestoreUsageCard(monitoring: FirestoreMonitoringState) {
                 val countsSummary = monitoring.observableDocCounts.entries
                     .joinToString(" • ") { "${it.key}: ${it.value}" }
                 Text(
-                    text = "Observable Firestore sample counts ($countsSummary)",
+                    text = "Observable Firestore collection counts ($countsSummary)",
                     color = TextMuted,
                     fontSize = 11.sp
                 )

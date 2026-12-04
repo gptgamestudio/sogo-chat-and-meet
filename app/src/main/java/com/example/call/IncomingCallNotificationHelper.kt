@@ -1,17 +1,25 @@
 package com.example.call
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
 import java.util.Collections
@@ -52,8 +60,10 @@ object IncomingCallNotificationHelper {
 
     private const val TAG = "SogoCallPush"
 
-    const val CHANNEL_ID = "sogo_incoming_calls"
+    const val CHANNEL_ID = "sogo_incoming_calls_v2"
     const val CHANNEL_NAME = "Incoming Video & Voice Calls"
+    const val ONGOING_CHANNEL_ID = "sogo_ongoing_calls"
+    const val ONGOING_CHANNEL_NAME = "Ongoing Calls"
 
     const val EXTRA_CALL_ID = "sogo_extra_call_id"
     const val EXTRA_CALLER_ID = "sogo_extra_caller_id"
@@ -176,18 +186,36 @@ object IncomingCallNotificationHelper {
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Alerts for incoming SOGO Chat & Meet calls when the app is in the background."
-            enableVibration(true)
-            setShowBadge(true)
-            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Full-screen and heads-up alerts for incoming SOGO voice and video calls."
+                // Audio is managed by CallRingtonePlayer so custom ringtones and DND work cleanly without double audio.
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(true)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(channel)
         }
-        manager.createNotificationChannel(channel)
+
+        if (manager.getNotificationChannel(ONGOING_CHANNEL_ID) == null) {
+            val ongoing = NotificationChannel(
+                ONGOING_CHANNEL_ID,
+                ONGOING_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Shows while you are connected on a SOGO voice or video call."
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(ongoing)
+        }
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -202,50 +230,139 @@ object IncomingCallNotificationHelper {
         return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return runCatching { nm.canUseFullScreenIntent() }.getOrDefault(true)
+    }
+
+    fun buildManageFullScreenIntentSettingsIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        return Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
+    }
+
+    fun buildIncomingCallNotification(
+        context: Context,
+        payload: IncomingCallPushPayload
+    ): Notification {
+        ensureNotificationChannel(context)
+        val openPendingIntent = buildIncomingScreenPendingIntent(context, payload, requestOffset = 1)
+        val acceptPendingIntent = buildTapPendingIntent(context, payload, ACTION_ACCEPT, requestOffset = 2)
+        val declinePendingIntent = buildDeclineBroadcastPendingIntent(context, payload, requestOffset = 3)
+        val fullScreenPendingIntent = buildIncomingScreenPendingIntent(context, payload, requestOffset = 4)
+
+        val callerPerson = buildPerson(payload.callerName, payload.callerPhotoUrl)
+        val isVideo = payload.callType.equals("VIDEO", ignoreCase = true)
+        val typeLabel = if (isVideo) "Incoming Video Call" else "Incoming Voice Call"
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(payload.callerName)
+            .setContentText("$typeLabel • SOGO Chat & Meet")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(MAX_CALL_PUSH_AGE_MS)
+            .setContentIntent(openPendingIntent)
+            .addPerson(callerPerson)
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    callerPerson,
+                    declinePendingIntent,
+                    acceptPendingIntent
+                ).setIsVideo(isVideo)
+            )
+
+        if (canUseFullScreenIntent(context)) {
+            builder.setFullScreenIntent(fullScreenPendingIntent, true)
+        }
+
+        return builder.build()
+    }
+
+    fun buildOngoingCallNotification(
+        context: Context,
+        callId: String,
+        peerName: String,
+        callType: String
+    ): Notification {
+        ensureNotificationChannel(context)
+        val openAppIntent = PendingIntent.getActivity(
+            context,
+            (callId.hashCode() and 0x0FFFFFFF) + 10,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val hangupPendingIntent = PendingIntent.getBroadcast(
+            context,
+            (callId.hashCode() and 0x0FFFFFFF) + 11,
+            CallNotificationActionReceiver.buildHangupIntent(context, callId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val peerPerson = buildPerson(peerName, null)
+        val isVideo = callType.equals("VIDEO", ignoreCase = true)
+
+        return NotificationCompat.Builder(context, ONGOING_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(peerName)
+            .setContentText(if (isVideo) "Ongoing SOGO Video Call" else "Ongoing SOGO Voice Call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setSilent(true)
+            .setUsesChronometer(true)
+            .setContentIntent(openAppIntent)
+            .addPerson(peerPerson)
+            .setStyle(
+                NotificationCompat.CallStyle.forOngoingCall(
+                    peerPerson,
+                    hangupPendingIntent
+                ).setIsVideo(isVideo)
+            )
+            .build()
+    }
+
     fun showIncomingCallNotification(
         context: Context,
         payload: IncomingCallPushPayload
     ): Boolean {
         ensureNotificationChannel(context)
         if (!canPostNotifications(context)) {
-            Log.d(TAG, "POST_NOTIFICATIONS disabled/denied; relying on in-app Firestore call signaling.")
+            Log.d(TAG, "POST_NOTIFICATIONS disabled/denied; starting ringtone alert without system notification.")
+            CallRingtonePlayer.shared(context).startIncomingCallRingtone(payload.callId, payload.callType)
             return false
         }
 
         val notificationId = notificationIdForCall(payload.callId)
-        val openIntent = buildTapPendingIntent(context, payload, ACTION_OPEN, requestOffset = 1)
-        val acceptIntent = buildTapPendingIntent(context, payload, ACTION_ACCEPT, requestOffset = 2)
-        val declineIntent = buildTapPendingIntent(context, payload, ACTION_DECLINE, requestOffset = 3)
+        val notification = buildIncomingCallNotification(context, payload)
 
-        val typeLabel = if (payload.callType == "VIDEO") "Incoming Video Call" else "Incoming Voice Call"
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(payload.callerName)
-            .setContentText("$typeLabel • Tap to answer")
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setAutoCancel(true)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setTimeoutAfter(MAX_CALL_PUSH_AGE_MS)
-            .setContentIntent(openIntent)
-            .addAction(0, "Decline", declineIntent)
-            .addAction(0, "Accept", acceptIntent)
-            .build()
-
-        return try {
+        val posted = try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
             true
         } catch (se: SecurityException) {
             Log.w(TAG, "SecurityException posting call notification: ${se.message}")
             false
         }
+
+        CallRingtonePlayer.shared(context).startIncomingCallRingtone(payload.callId, payload.callType)
+        // Promote to short-lived incoming call alert foreground service when OS allows
+        IncomingCallAlertService.tryStart(context, payload)
+        return posted
     }
 
     fun cancelCallNotification(context: Context, callId: String) {
         if (callId.isBlank()) return
         markCallEndedOrDismissed(callId)
+        CallRingtonePlayer.shared(context).stopIfCallMatches(callId)
+        IncomingCallAlertService.stop(context, callId)
         runCatching {
             NotificationManagerCompat.from(context).cancel(notificationIdForCall(callId))
         }
@@ -313,6 +430,36 @@ object IncomingCallNotificationHelper {
         intent.removeExtra(EXTRA_CALL_ACTION)
     }
 
+    private fun buildPerson(name: String, photoUrl: String?): Person {
+        val builder = Person.Builder()
+            .setName(name.ifBlank { "SOGO Member" })
+            .setImportant(true)
+        decodeSmallAvatarBitmap(photoUrl)?.let { bitmap ->
+            builder.setIcon(IconCompat.createWithBitmap(bitmap))
+        }
+        return builder.build()
+    }
+
+    private fun decodeSmallAvatarBitmap(photoUrl: String?): Bitmap? {
+        val raw = photoUrl?.trim() ?: return null
+        if (!raw.startsWith("data:image/", ignoreCase = true)) return null
+        val comma = raw.indexOf(',')
+        if (comma <= 0) return null
+        return runCatching {
+            val encoded = raw.substring(comma + 1)
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            var sample = 1
+            while (maxDim / (sample * 2) >= 96) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        }.getOrNull()
+    }
+
     private fun buildTapPendingIntent(
         context: Context,
         payload: IncomingCallPushPayload,
@@ -322,6 +469,36 @@ object IncomingCallNotificationHelper {
         val intent = buildMainActivityTapIntent(context, payload, action)
         val requestCode = (payload.callId.hashCode() and 0x0FFFFFFF) + requestOffset
         return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildIncomingScreenPendingIntent(
+        context: Context,
+        payload: IncomingCallPushPayload,
+        requestOffset: Int
+    ): PendingIntent {
+        val intent = IncomingCallActivity.buildIntent(context, payload)
+        val requestCode = (payload.callId.hashCode() and 0x0FFFFFFF) + requestOffset
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildDeclineBroadcastPendingIntent(
+        context: Context,
+        payload: IncomingCallPushPayload,
+        requestOffset: Int
+    ): PendingIntent {
+        val intent = CallNotificationActionReceiver.buildDeclineIntent(context, payload)
+        val requestCode = (payload.callId.hashCode() and 0x0FFFFFFF) + requestOffset
+        return PendingIntent.getBroadcast(
             context,
             requestCode,
             intent,

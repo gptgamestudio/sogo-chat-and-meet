@@ -2,8 +2,14 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://gptgamestudio.github.io/sogo-chat-and-meet/</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <url>
+    <loc>https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html</loc>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <url>
+    <loc>https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html</loc>
+    <lastmod>2026-12-03</lastmod>
   </url>
 </urlset>

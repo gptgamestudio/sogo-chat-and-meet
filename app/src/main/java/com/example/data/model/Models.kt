@@ -42,6 +42,12 @@ data class UserProfile(
     val callPermission: String = "EVERYONE", // "EVERYONE", "FRIENDS_AND_MATCHES", "NONE"
     val directCallsEnabled: Boolean = true,
     val datingBioPrompt: String? = null,
+    val languages: List<String> = emptyList(),
+    val preferredLanguage: String = "en",
+    val activityStatus: String? = null,
+    val profilePrivacy: String = "PUBLIC", // "PUBLIC", "FRIENDS_ONLY"
+    val storyPrivacy: String = "FRIENDS", // "PUBLIC", "FRIENDS", "ONLY_ME"
+    val messageRequestMode: String = "EVERYONE", // "EVERYONE", "FRIENDS_AND_MATCHES_DIRECT"
     @ServerTimestamp val lastActive: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -80,6 +86,9 @@ data class Conversation(
     val unreadCountByUid: Map<String, Long> = emptyMap(),
     val typingByUid: Map<String, Timestamp?> = emptyMap(),
     val hiddenByUid: Map<String, Boolean> = emptyMap(),
+    val requestStatus: String = "NONE", // "NONE", "PENDING", "ACCEPTED", "DECLINED"
+    val requestedByUid: String? = null,
+    val requestAcceptedByUid: String? = null,
     @ServerTimestamp val lastMessageTimestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -97,6 +106,9 @@ data class ChatMessage(
     val content: String = "",
     val type: String = "TEXT", // "TEXT", "IMAGE", "VOICE", "STICKER"
     val mediaUrl: String? = null,
+    val replyToMessageId: String? = null,
+    val replyToSenderName: String? = null,
+    val replyToContent: String? = null,
     @get:PropertyName("isRead") @field:PropertyName("isRead")
     val isRead: Boolean = false,
     val reactions: Map<String, String> = emptyMap(),
@@ -291,6 +303,8 @@ data class NotificationPreferences(
     val callsEnabled: Boolean = true,
     val friendRequestsEnabled: Boolean = true,
     val activityAlertsEnabled: Boolean = true,
+    val followersEnabled: Boolean = true,
+    val communityActivityEnabled: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -353,6 +367,8 @@ data class ActivityPost(
     val totalReactions: Long = 0L,
     val commentCount: Long = 0L,
     val shareCount: Long = 0L,
+    val groupId: String? = null,
+    val groupName: String? = null,
     @ServerTimestamp val timestamp: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -385,7 +401,57 @@ data class ActivityComment(
     val authorName: String = "",
     val authorPhotoUrl: String? = null,
     val content: String = "",
+    val parentCommentId: String? = null,
+    val replyToAuthorName: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryRecord(
+    @DocumentId val id: String = "",
+    val storyId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorPhotoUrl: String? = null,
+    val authorCountry: String? = null,
+    val text: String = "",
+    val mediaUrl: String? = null,
+    val backgroundHex: String = "#9E1B32",
+    val privacy: String = "FRIENDS", // "PUBLIC", "FRIENDS", "ONLY_ME"
+    val viewerIds: List<String> = emptyList(),
+    val reactions: Map<String, String> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val expiresAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CommunityGroup(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val name: String = "",
+    val description: String = "",
+    val category: String = "Global Culture",
+    val language: String = "English",
+    val countryScope: String = "Global",
+    val coverEmoji: String = "🌍",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val memberCount: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupMembership(
+    @DocumentId val id: String = "",
+    val membershipId: String = "",
+    val groupId: String = "",
+    val userId: String = "",
+    val role: String = "MEMBER",
+    @ServerTimestamp val joinedAt: Timestamp? = null
 )
 
 @Keep

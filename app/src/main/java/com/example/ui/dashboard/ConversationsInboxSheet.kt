@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +39,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,17 +59,10 @@ import com.example.data.model.Conversation
 import com.example.data.model.NotificationRecord
 import com.example.data.model.UserProfile
 import com.example.ui.common.MemberPresenceFormatter
-import com.example.ui.theme.BurgundyPrimary
-import com.example.ui.theme.GoldAccent
+import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackCard
-import com.example.ui.theme.MatteBlackSurface
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextWhite
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,13 +74,15 @@ fun ConversationsInboxSheet(
     onSelectPartner: (UserProfile) -> Unit,
     onHideConversation: ((String) -> Unit)? = null
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MatteBlackSurface,
-        contentColor = TextWhite
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -97,28 +100,28 @@ fun ConversationsInboxSheet(
                     Icon(
                         imageVector = Icons.Default.Chat,
                         contentDescription = null,
-                        tint = GoldLight,
+                        tint = accentHeader,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Private Messages (${conversations.size})",
-                        color = GoldLight,
+                        color = accentHeader,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                 }
             }
-            HorizontalDivider(color = OutlineSubtle)
+            HorizontalDivider(color = palette.outline)
             Spacer(modifier = Modifier.height(8.dp))
 
             if (conversations.isEmpty()) {
                 Text(
                     text = "No conversations yet. Tap Chat Now on any online member to start talking!",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
@@ -136,13 +139,14 @@ fun ConversationsInboxSheet(
                         val typingTs = partnerUid.let { conv.typingByUid[it]?.toDate()?.time }
                         val isTyping = typingTs != null && (System.currentTimeMillis() - typingTs) <= 6000L
                         val isOnline = !partner.hideOnlineStatus && MemberPresenceFormatter.isEffectivelyOnline(partner)
+                        val isRequest = conv.requestStatus == "PENDING" && conv.requestedByUid != currentUid
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MatteBlackCard,
+                            color = palette.card,
                             border = BorderStroke(
                                 1.dp,
-                                if (unreadCount > 0L) OutlineGold else OutlineSubtle
+                                if (unreadCount > 0L || isRequest) palette.gold else palette.outline
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -161,7 +165,7 @@ fun ConversationsInboxSheet(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .clip(CircleShape)
-                                            .background(BurgundyPrimary),
+                                            .background(palette.burgundy),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (!partner.photoUrl.isNullOrBlank()) {
@@ -184,23 +188,37 @@ fun ConversationsInboxSheet(
                                             modifier = Modifier
                                                 .size(12.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isOnline) OnlineGreen else TextDim)
-                                                .border(2.dp, MatteBlackCard, CircleShape)
+                                                .background(if (isOnline) OnlineGreen else palette.textDim)
+                                                .border(2.dp, palette.card, CircleShape)
                                                 .align(Alignment.BottomEnd)
                                         )
                                     }
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = partner.displayName,
-                                        color = TextWhite,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = partner.displayName,
+                                            color = palette.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (isRequest) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(shape = RoundedCornerShape(8.dp), color = palette.goldContainer) {
+                                                Text(
+                                                    text = "Request",
+                                                    color = accentHeader,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = if (isTyping) "Typing..." else (conv.lastMessage ?: "Tap to message"),
-                                        color = if (isTyping) OnlineGreen else TextMuted,
+                                        color = if (isTyping) OnlineGreen else palette.textMuted,
                                         fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -209,12 +227,12 @@ fun ConversationsInboxSheet(
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         text = MemberPresenceFormatter.formatRelativeTimeShort(conv.lastMessageTimestamp),
-                                        color = TextDim,
+                                        color = palette.textDim,
                                         fontSize = 10.sp
                                     )
                                     if (unreadCount > 0L) {
                                         Spacer(modifier = Modifier.height(4.dp))
-                                        Surface(shape = CircleShape, color = BurgundyPrimary) {
+                                        Surface(shape = CircleShape, color = palette.burgundy) {
                                             Text(
                                                 text = unreadCount.toString(),
                                                 color = GoldLight,
@@ -245,13 +263,40 @@ fun NotificationsInboxSheet(
     onSelectPartner: (UserProfile) -> Unit,
     onRouteNotification: ((NotificationRecord, NotificationDeepLinkTarget) -> Unit)? = null
 ) {
+    val palette = LocalSogoPalette.current
+    val strings = LocalSogoStrings.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var categoryFilter by remember { mutableStateOf("ALL") }
+
+    val filteredNotifications = remember(notifications, categoryFilter) {
+        when (categoryFilter) {
+            "MESSAGES" -> notifications.filter {
+                it.type in setOf("CHAT_MESSAGE", "SAY_HI", "MESSAGE_REQUEST")
+            }
+            "FRIENDS" -> notifications.filter {
+                it.type in setOf(
+                    "FRIEND_REQUEST", "FRIEND_ACCEPTED", "NEW_FOLLOWER",
+                    "DATING_LIKE", "SUPER_LIKE", "MUTUAL_MATCH",
+                    "PROFILE_LIKE", "PROFILE_VISIT"
+                )
+            }
+            "COMMUNITY" -> notifications.filter {
+                it.type in setOf(
+                    "ACTIVITY_REACTION", "ACTIVITY_COMMENT", "COMMENT_REPLY",
+                    "STORY_REACTION", "COMMUNITY_ACTIVITY"
+                )
+            }
+            "CALLS" -> notifications.filter { it.type == "INCOMING_CALL" }
+            else -> notifications
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MatteBlackSurface,
-        contentColor = TextWhite
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -269,32 +314,66 @@ fun NotificationsInboxSheet(
                     Icon(
                         imageVector = Icons.Default.Notifications,
                         contentDescription = null,
-                        tint = GoldLight,
+                        tint = accentHeader,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Notifications",
-                        color = GoldLight,
+                        color = accentHeader,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 if (notifications.any { !it.isRead }) {
                     TextButton(onClick = onMarkAllRead) {
-                        Icon(imageVector = Icons.Default.DoneAll, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
+                        Icon(imageVector = Icons.Default.DoneAll, contentDescription = null, tint = accentHeader, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Mark All Read", color = GoldAccent, fontSize = 11.sp)
+                        Text("Mark All Read", color = accentHeader, fontSize = 11.sp)
                     }
                 }
             }
-            HorizontalDivider(color = OutlineSubtle)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "ALL" to "All (${notifications.size})",
+                    "MESSAGES" to strings.navMessages,
+                    "FRIENDS" to strings.navFriends,
+                    "COMMUNITY" to "Community",
+                    "CALLS" to "Calls"
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = categoryFilter == key,
+                        onClick = { categoryFilter = key },
+                        label = { Text(label, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = palette.burgundy,
+                            selectedLabelColor = GoldLight,
+                            containerColor = palette.surfaceVariant,
+                            labelColor = palette.textPrimary
+                        ),
+                        modifier = Modifier.testTag("notif_filter_${key.lowercase()}")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = palette.outline)
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (notifications.isEmpty()) {
+            if (filteredNotifications.isEmpty()) {
                 Text(
-                    text = "You're all caught up! Likes, waves, friend requests, and chat alerts appear here.",
-                    color = TextMuted,
+                    text = if (notifications.isEmpty()) {
+                        "You're all caught up! Likes, friend requests, followers, community activity, and call alerts appear here."
+                    } else {
+                        "No notifications in this category yet."
+                    },
+                    color = palette.textMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
@@ -305,12 +384,12 @@ fun NotificationsInboxSheet(
                         .heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(items = notifications, key = { it.notificationId }) { notif ->
+                    items(items = filteredNotifications, key = { it.notificationId }) { notif ->
                         val sender = notif.senderId?.let { membersById[it] }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MatteBlackCard,
-                            border = BorderStroke(1.dp, if (!notif.isRead) OutlineGold else OutlineSubtle),
+                            color = palette.card,
+                            border = BorderStroke(1.dp, if (!notif.isRead) palette.gold else palette.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
@@ -334,20 +413,20 @@ fun NotificationsInboxSheet(
                                 ) {
                                     Text(
                                         text = notif.title,
-                                        color = if (!notif.isRead) GoldLight else TextWhite,
+                                        color = if (!notif.isRead) accentHeader else palette.textPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = MemberPresenceFormatter.formatRelativeTimeShort(notif.createdAt),
-                                        color = TextDim,
+                                        color = palette.textDim,
                                         fontSize = 10.sp
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = notif.body,
-                                    color = TextMuted,
+                                    color = palette.textMuted,
                                     fontSize = 12.sp
                                 )
                             }

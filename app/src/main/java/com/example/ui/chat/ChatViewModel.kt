@@ -3,7 +3,10 @@ package com.example.ui.chat
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.FirebaseAiTranslationService
+import com.example.data.ai.MessageTranslationService
 import com.example.data.model.ChatMessage
+import com.example.data.model.Conversation
 import com.example.data.model.GalleryPhoto
 import com.example.data.model.UserProfile
 import com.example.data.repository.SogoDataSource
@@ -29,10 +32,16 @@ import kotlinx.coroutines.launch
 data class ChatUiState(
     val partnerProfile: UserProfile? = null,
     val conversationId: String? = null,
+    val activeConversation: Conversation? = null,
     val messages: List<ChatMessage> = emptyList(),
     val partnerGalleryPhotos: List<GalleryPhoto> = emptyList(),
     val isPartnerTyping: Boolean = false,
     val inputText: String = "",
+    val replyingToMessage: ChatMessage? = null,
+    val messageSearchQuery: String = "",
+    val translatingMessageIds: Set<String> = emptySet(),
+    val translatedMessagesById: Map<String, String> = emptyMap(),
+    val translationErrorsById: Map<String, String> = emptyMap(),
     val isSending: Boolean = false,
     val isLoadingOlderMessages: Boolean = false,
     val hasMoreOlderMessages: Boolean = false,
@@ -47,7 +56,8 @@ data class ChatUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
     application: Application,
-    private val repository: SogoDataSource
+    private val repository: SogoDataSource,
+    private val translationService: MessageTranslationService = FirebaseAiTranslationService()
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(application, SogoRepository(application))
@@ -226,7 +236,7 @@ class ChatViewModel(
                 }
         }
 
-        // Observe live partner typing indicator on the active conversation
+        // Observe live conversation metadata & partner typing indicator
         viewModelScope.launch {
             _uiState
                 .map { it.conversationId to (it.partnerProfile?.userId to it.isBlocked) }
@@ -240,15 +250,16 @@ class ChatViewModel(
                         repository.observeConversation(convId)
                             .map { conv ->
                                 val ts = conv?.typingByUid?.get(partnerId)?.toDate()?.time
-                                ts != null && (System.currentTimeMillis() - ts) <= TYPING_TTL_MS
+                                val typing = ts != null && (System.currentTimeMillis() - ts) <= TYPING_TTL_MS
+                                conv to typing
                             }
                             .catch { err ->
                                 if (err is CancellationException) throw err
-                                emit(false)
+                                emit(null to false)
                             }
                     }
-                }.collect { typing ->
-                    _uiState.update { it.copy(isPartnerTyping = typing) }
+                }.collect { (conv, typing) ->
+                    _uiState.update { it.copy(activeConversation = conv, isPartnerTyping = typing) }
                 }
         }
     }
@@ -376,27 +387,132 @@ class ChatViewModel(
         }
     }
 
+    fun setReplyingToMessage(message: ChatMessage?) {
+        _uiState.update { it.copy(replyingToMessage = message) }
+    }
+
+    fun updateMessageSearchQuery(query: String) {
+        _uiState.update { it.copy(messageSearchQuery = query) }
+    }
+
+    fun acceptMessageRequest() {
+        val convId = _uiState.value.conversationId ?: return
+        viewModelScope.launch {
+            try {
+                repository.respondToMessageRequest(convId, accept = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Could not accept message request.") }
+            }
+        }
+    }
+
+    fun declineMessageRequest(onDeclined: () -> Unit = {}) {
+        val convId = _uiState.value.conversationId ?: return
+        viewModelScope.launch {
+            try {
+                repository.respondToMessageRequest(convId, accept = false)
+                onDeclined()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Could not decline message request.") }
+            }
+        }
+    }
+
+    fun translateMessage(messageId: String, text: String, targetLanguageCode: String) {
+        if (messageId.isBlank() || text.isBlank()) return
+        if (_uiState.value.translatingMessageIds.contains(messageId)) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    translatingMessageIds = it.translatingMessageIds + messageId,
+                    translationErrorsById = it.translationErrorsById - messageId
+                )
+            }
+            val result = translationService.translateMessage(text, targetLanguageCode)
+            _uiState.update { state ->
+                val remaining = state.translatingMessageIds - messageId
+                result.fold(
+                    onSuccess = { translated ->
+                        state.copy(
+                            translatingMessageIds = remaining,
+                            translatedMessagesById = state.translatedMessagesById + (messageId to translated),
+                            translationErrorsById = state.translationErrorsById - messageId
+                        )
+                    },
+                    onFailure = { error ->
+                        state.copy(
+                            translatingMessageIds = remaining,
+                            translationErrorsById = state.translationErrorsById + (
+                                messageId to (error.message ?: "Translation failed.")
+                                )
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearTranslatedMessage(messageId: String) {
+        _uiState.update { state ->
+            state.copy(
+                translatedMessagesById = state.translatedMessagesById - messageId,
+                translationErrorsById = state.translationErrorsById - messageId
+            )
+        }
+    }
+
     fun sendTextMessage() {
         val text = _uiState.value.inputText.trim()
         if (text.isEmpty()) return
-        val partnerId = _uiState.value.partnerProfile?.userId ?: return
+        val partner = _uiState.value.partnerProfile ?: return
+        val partnerId = partner.userId
         if (_uiState.value.isBlocked || _blockedUserIds.value.contains(partnerId)) {
             _uiState.update { it.copy(errorMessage = "Messaging is restricted because this user is blocked.") }
             return
         }
         val convId = _uiState.value.conversationId ?: return
+        val replyTarget = _uiState.value.replyingToMessage
 
         typingIdleJob?.cancel()
         lastTypingSentAtMs = 0L
-        _uiState.update { it.copy(inputText = "", isSending = true, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                inputText = "",
+                replyingToMessage = null,
+                isSending = true,
+                errorMessage = null
+            )
+        }
         viewModelScope.launch {
             try {
-                repository.sendMessage(
-                    conversationId = convId,
-                    receiverId = partnerId,
-                    content = text,
-                    type = "TEXT"
-                )
+                if (replyTarget != null) {
+                    val replySenderName = if (replyTarget.senderId == partnerId) {
+                        partner.displayName
+                    } else {
+                        "You"
+                    }
+                    repository.sendReplyMessage(
+                        conversationId = convId,
+                        receiverId = partnerId,
+                        content = text,
+                        type = "TEXT",
+                        mediaUrl = null,
+                        replyToMessageId = replyTarget.messageId,
+                        replyToSenderName = replySenderName,
+                        replyToContent = replyTarget.content
+                    )
+                } else {
+                    repository.sendMessage(
+                        conversationId = convId,
+                        receiverId = partnerId,
+                        content = text,
+                        type = "TEXT"
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -296,7 +296,8 @@ object NotificationRouter {
                     NotificationDeepLinkTarget.OpenMatches
                 }
             }
-            "CHAT_MESSAGE", "SAY_HI", "PROFILE_VISIT", "ACTIVITY_REACTION", "ACTIVITY_COMMENT" -> {
+            "CHAT_MESSAGE", "SAY_HI", "PROFILE_VISIT", "ACTIVITY_REACTION", "ACTIVITY_COMMENT",
+            "NEW_FOLLOWER", "COMMENT_REPLY", "STORY_REPLY", "COMMUNITY_ACTIVITY" -> {
                 if (senderUid != null) {
                     NotificationDeepLinkTarget.OpenChatPartner(senderUid)
                 } else {
@@ -320,7 +321,10 @@ object NotificationRouter {
         "MUTUAL_MATCH" -> prefs.matchesEnabled
         "INCOMING_CALL" -> prefs.callsEnabled
         "FRIEND_REQUEST", "FRIEND_ACCEPTED" -> prefs.friendRequestsEnabled
+        "NEW_FOLLOWER" -> prefs.followersEnabled
         "ACTIVITY_REACTION", "ACTIVITY_COMMENT" -> prefs.activityAlertsEnabled
+        "COMMENT_REPLY", "STORY_REPLY", "COMMUNITY_ACTIVITY" ->
+            prefs.activityAlertsEnabled && prefs.communityActivityEnabled
         else -> true
     }
 }

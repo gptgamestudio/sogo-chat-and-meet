@@ -53,10 +53,8 @@ import androidx.core.content.FileProvider
 import com.example.ui.theme.BurgundyPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.MatteBlackSurfaceVariant
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextWhite
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -66,8 +64,17 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+data class ImageDimensions(
+    val width: Int,
+    val height: Int
+) {
+    val aspectRatio: Float
+        get() = width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1).toFloat()
+}
+
 object ProfilePhotoHelper {
     const val MAX_FIRESTORE_PHOTO_URI_LENGTH = 60_000
+    const val ACTIVITY_MAX_DIMENSION = 1080
     private const val TAG = "ProfilePhotoHelper"
 
     fun createCameraOutputUri(context: Context): Uri {
@@ -80,6 +87,25 @@ object ProfilePhotoHelper {
             "${context.packageName}.fileprovider",
             imageFile
         )
+    }
+
+    fun inspectDataUriDimensions(imageUri: String?): ImageDimensions? {
+        if (imageUri.isNullOrBlank() || !imageUri.startsWith("data:image/")) return null
+        val commaIndex = imageUri.indexOf(',')
+        if (commaIndex <= 0 || commaIndex >= imageUri.lastIndex) return null
+        return try {
+            val base64Part = imageUri.substring(commaIndex + 1)
+            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                ImageDimensions(boundsOpts.outWidth, boundsOpts.outHeight)
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     suspend fun processImageUriToDataUri(context: Context, uri: Uri): String? {
@@ -100,7 +126,141 @@ object ProfilePhotoHelper {
         }
     }
 
+    suspend fun loadEditableBitmap(context: Context, uri: Uri): Bitmap? {
+        return withContext(Dispatchers.IO) {
+            try {
+                val rawBytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.readBytes()
+                } ?: return@withContext null
+                if (rawBytes.isEmpty()) return@withContext null
+                decodeOrientedBitmap(rawBytes, maxSideTarget = 1600)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to load editable bitmap: ${t.message}")
+                null
+            }
+        }
+    }
+
+    fun createCroppedBitmap(
+        source: Bitmap,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        zoom: Float,
+        panX: Float,
+        panY: Float,
+        maxOutputDimension: Int = ACTIVITY_MAX_DIMENSION,
+        fitWholeByDefault: Boolean = false
+    ): Bitmap {
+        val cropRect = PhotoCropMath.computeCropRect(
+            sourceWidth = source.width,
+            sourceHeight = source.height,
+            viewportWidth = viewportWidth,
+            viewportHeight = viewportHeight,
+            zoom = zoom,
+            panX = panX,
+            panY = panY,
+            fitWholeByDefault = fitWholeByDefault
+        )
+        val cropped = Bitmap.createBitmap(
+            source,
+            cropRect.left,
+            cropRect.top,
+            cropRect.width,
+            cropRect.height
+        )
+        val scale = (maxOutputDimension.toFloat() / maxOf(cropped.width, cropped.height))
+            .coerceAtMost(1f)
+        if (scale >= 0.999f) {
+            return cropped
+        }
+        val targetW = (cropped.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (cropped.height * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        if (scaled !== cropped) {
+            cropped.recycle()
+        }
+        return scaled
+    }
+
+    suspend fun encodeBitmapToCompactDataUri(
+        bitmap: Bitmap,
+        maxDimension: Int = ACTIVITY_MAX_DIMENSION
+    ): String? {
+        return withContext(Dispatchers.IO) {
+            encodeBitmapHighestClarityUnderLimit(bitmap, initialMaxDimension = maxDimension)
+        }
+    }
+
     internal fun encodeBytesToCompactDataUri(rawBytes: ByteArray): String? {
+        val oriented = decodeOrientedBitmap(rawBytes, maxSideTarget = ACTIVITY_MAX_DIMENSION) ?: return null
+        val encoded = encodeBitmapHighestClarityUnderLimit(
+            bitmap = oriented,
+            initialMaxDimension = ACTIVITY_MAX_DIMENSION
+        )
+        if (!oriented.isRecycled) {
+            oriented.recycle()
+        }
+        return encoded
+    }
+
+    private fun encodeBitmapHighestClarityUnderLimit(
+        bitmap: Bitmap,
+        initialMaxDimension: Int
+    ): String? {
+        val nativeMaxSide = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+        val ceiling = minOf(nativeMaxSide, initialMaxDimension.coerceAtLeast(64))
+        val candidateMaxDims = listOf(ceiling, 920, 780, 660, 540, 440, 360)
+            .filter { it <= ceiling }
+            .distinct()
+
+        val baos = ByteArrayOutputStream()
+        for (dimIndex in candidateMaxDims.indices) {
+            val targetMaxDim = candidateMaxDims[dimIndex]
+            val scale = (targetMaxDim.toFloat() / nativeMaxSide).coerceAtMost(1f)
+            val working = if (scale < 0.999f) {
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                bitmap
+            }
+
+            val qualities = if (dimIndex < candidateMaxDims.lastIndex) {
+                listOf(90, 82, 74)
+            } else {
+                listOf(90, 82, 74, 62, 48, 34, 24)
+            }
+
+            for (quality in qualities) {
+                baos.reset()
+                working.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                val encoded = "data:image/jpeg;base64," +
+                    Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                if (encoded.length <= MAX_FIRESTORE_PHOTO_URI_LENGTH) {
+                    Log.d(
+                        TAG,
+                        "Encoded photo ${bitmap.width}x${bitmap.height} -> ${working.width}x${working.height} q=$quality len=${encoded.length}"
+                    )
+                    if (working !== bitmap && !working.isRecycled) {
+                        working.recycle()
+                    }
+                    return encoded
+                }
+            }
+
+            if (working !== bitmap && !working.isRecycled) {
+                working.recycle()
+            }
+        }
+        return null
+    }
+
+    private fun decodeOrientedBitmap(rawBytes: ByteArray, maxSideTarget: Int): Bitmap? {
         val orientation = try {
             ExifInterface(ByteArrayInputStream(rawBytes)).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
@@ -116,15 +276,15 @@ object ProfilePhotoHelper {
 
         var sampleSize = 1
         val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-        if (maxSide > 640) {
-            while ((maxSide / (sampleSize * 2)) >= 320) {
+        if (maxSide > maxSideTarget * 2) {
+            while ((maxSide / (sampleSize * 2)) >= maxSideTarget) {
                 sampleSize *= 2
             }
         }
 
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.RGB_565
+            inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
             ?: return null
@@ -133,31 +293,7 @@ object ProfilePhotoHelper {
         if (oriented !== decoded) {
             decoded.recycle()
         }
-
-        val maxDimension = 320
-        val scale = (maxDimension.toFloat() / maxOf(oriented.width, oriented.height)).coerceAtMost(1f)
-        val scaled = Bitmap.createScaledBitmap(
-            oriented,
-            (oriented.width * scale).toInt().coerceAtLeast(1),
-            (oriented.height * scale).toInt().coerceAtLeast(1),
-            true
-        )
-        if (scaled !== oriented) {
-            oriented.recycle()
-        }
-
-        val baos = ByteArrayOutputStream()
-        var quality = 75
-        var encoded: String
-        do {
-            baos.reset()
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-            encoded = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            quality -= 15
-        } while (encoded.length > MAX_FIRESTORE_PHOTO_URI_LENGTH && quality >= 25)
-        scaled.recycle()
-
-        return if (encoded.length <= MAX_FIRESTORE_PHOTO_URI_LENGTH) encoded else null
+        return oriented
     }
 
     internal fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -190,15 +326,19 @@ class ProfilePhotoPickerController(
     val isProcessing: Boolean,
     val errorMessage: String?,
     val showSourceChooser: Boolean,
+    val canReopenEditor: Boolean,
     val openChooser: () -> Unit,
     val dismissChooser: () -> Unit,
     val clearError: () -> Unit,
     val launchGalleryPicker: () -> Unit,
-    val launchCameraCapture: () -> Unit
+    val launchCameraCapture: () -> Unit,
+    val reopenEditor: () -> Unit,
+    val clearSessionSource: () -> Unit
 )
 
 @Composable
 fun rememberProfilePhotoPickerController(
+    cropAspect: PhotoCropAspect? = null,
     onPhotoReady: (String) -> Unit
 ): ProfilePhotoPickerController {
     val context = LocalContext.current
@@ -208,21 +348,88 @@ fun rememberProfilePhotoPickerController(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showSourceChooser by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var sessionSourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isEditorVisible by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            val existing = sessionSourceBitmap
+            sessionSourceBitmap = null
+            if (existing != null && !existing.isRecycled) {
+                existing.recycle()
+            }
+        }
+    }
+
+    val clearSessionSource: () -> Unit = {
+        isEditorVisible = false
+        val existing = sessionSourceBitmap
+        sessionSourceBitmap = null
+        if (existing != null && !existing.isRecycled) {
+            existing.recycle()
+        }
+    }
 
     val handleResultUri: (Uri?) -> Unit = { uri ->
         if (uri != null) {
             coroutineScope.launch {
                 isProcessing = true
                 errorMessage = null
-                val compressedUri = ProfilePhotoHelper.processImageUriToDataUri(context, uri)
-                if (compressedUri != null) {
-                    onPhotoReady(compressedUri)
+                if (cropAspect != null) {
+                    val loadedBitmap = ProfilePhotoHelper.loadEditableBitmap(context, uri)
+                    if (loadedBitmap != null) {
+                        val previous = sessionSourceBitmap
+                        sessionSourceBitmap = loadedBitmap
+                        isEditorVisible = true
+                        if (previous != null && previous !== loadedBitmap && !previous.isRecycled) {
+                            previous.recycle()
+                        }
+                    } else {
+                        errorMessage = "Could not load selected photo. Please try another photo."
+                    }
                 } else {
-                    errorMessage = "Could not load selected photo. Please try another photo."
+                    val compressedUri = ProfilePhotoHelper.processImageUriToDataUri(context, uri)
+                    if (compressedUri != null) {
+                        onPhotoReady(compressedUri)
+                    } else {
+                        errorMessage = "Could not load selected photo. Please try another photo."
+                    }
                 }
                 isProcessing = false
             }
         }
+    }
+
+    val editorBitmap = sessionSourceBitmap
+    if (cropAspect != null && isEditorVisible && editorBitmap != null && !editorBitmap.isRecycled) {
+        MovablePhotoEditorDialog(
+            sourceBitmap = editorBitmap,
+            aspect = cropAspect,
+            isSavingExternal = isProcessing,
+            onCancel = {
+                isEditorVisible = false
+            },
+            onSaveCropped = { croppedBitmap ->
+                coroutineScope.launch {
+                    isProcessing = true
+                    errorMessage = null
+                    val encoded = ProfilePhotoHelper.encodeBitmapToCompactDataUri(
+                        bitmap = croppedBitmap,
+                        maxDimension = cropAspect.outputMaxDimension
+                    )
+                    if (!croppedBitmap.isRecycled) {
+                        croppedBitmap.recycle()
+                    }
+                    isEditorVisible = false
+                    isProcessing = false
+                    if (encoded != null) {
+                        onPhotoReady(encoded)
+                    } else {
+                        errorMessage = "Could not compress cropped photo under upload size limit."
+                    }
+                }
+            }
+        )
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -304,11 +511,18 @@ fun rememberProfilePhotoPickerController(
         isProcessing = isProcessing,
         errorMessage = errorMessage,
         showSourceChooser = showSourceChooser,
+        canReopenEditor = cropAspect != null && editorBitmap != null && !editorBitmap.isRecycled,
         openChooser = { showSourceChooser = true },
         dismissChooser = { showSourceChooser = false },
         clearError = { errorMessage = null },
         launchGalleryPicker = launchGalleryPicker,
-        launchCameraCapture = launchCameraCapture
+        launchCameraCapture = launchCameraCapture,
+        reopenEditor = {
+            if (cropAspect != null && sessionSourceBitmap != null && sessionSourceBitmap?.isRecycled == false) {
+                isEditorVisible = true
+            }
+        },
+        clearSessionSource = clearSessionSource
     )
 }
 
@@ -316,15 +530,18 @@ fun rememberProfilePhotoPickerController(
 fun ProfilePhotoSourceDialog(
     onDismiss: () -> Unit,
     onChooseGallery: () -> Unit,
-    onTakePhoto: () -> Unit
+    onTakePhoto: () -> Unit,
+    title: String = "Update Profile Picture"
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) GoldLight else BurgundyPrimary
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MatteBlackSurface,
+        containerColor = palette.surface,
         title = {
             Text(
-                text = "Update Profile Picture",
-                color = GoldLight,
+                text = title,
+                color = accentHeader,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )
@@ -332,14 +549,14 @@ fun ProfilePhotoSourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Upload an existing picture from your gallery or snap a fresh selfie with your camera.",
-                    color = TextMuted,
+                    text = "Upload an existing picture from your gallery or snap a fresh photo with your camera.",
+                    color = palette.textMuted,
                     fontSize = 13.sp
                 )
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MatteBlackSurfaceVariant,
+                    color = palette.surfaceVariant,
                     border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -355,20 +572,20 @@ fun ProfilePhotoSourceDialog(
                         Icon(
                             imageVector = Icons.Default.PhotoLibrary,
                             contentDescription = "Choose from Gallery",
-                            tint = GoldAccent,
+                            tint = palette.gold,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = "Choose from Gallery",
-                                color = TextWhite,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
                             Text(
                                 text = "Uses Android Photo Picker (no storage permission needed)",
-                                color = TextMuted,
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -377,7 +594,7 @@ fun ProfilePhotoSourceDialog(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = BurgundyPrimary.copy(alpha = 0.35f),
+                    color = BurgundyPrimary.copy(alpha = if (palette.isDark) 0.35f else 0.9f),
                     border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -405,8 +622,8 @@ fun ProfilePhotoSourceDialog(
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "Open camera and save straight to your profile",
-                                color = TextMuted,
+                                text = "Open camera and position before saving",
+                                color = TextWhite.copy(alpha = 0.8f),
                                 fontSize = 11.sp
                             )
                         }
@@ -417,7 +634,7 @@ fun ProfilePhotoSourceDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextMuted)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )

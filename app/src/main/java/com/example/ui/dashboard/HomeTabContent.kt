@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.LocationOn
@@ -55,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,33 +72,23 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.matching.RecommendedMember
 import com.example.data.model.FriendStatus
+import com.example.data.model.StoryRecord
 import com.example.data.model.UserProfile
 import com.example.ui.common.MemberPresenceFormatter
+import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.theme.BurgundyDark
 import com.example.ui.theme.BurgundyLight
 import com.example.ui.theme.BurgundyPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.MatteBlackCard
 import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.MatteBlackSurfaceVariant
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextWhite
 
-/**
- * Primary Home Tab implementing SOGO CHAT & MEET PRO reference layout:
- * - Premium Burgundy-Matte Hero Profile Card w/ 4 real-time Firestore counters
- * - Quick Members / Activities segment toggle (`dashboard_tab_members` / `dashboard_tab_activities`)
- * - Member Search & Filter Chips
- * - 💚 ONLINE USERS YOU MAY LIKE horizontally scrollable portrait carousel
- * - ✨ EVERYDAY ACTIVITIES highlight preview
- * - Incoming Friend Requests (accept / decline)
- * - Recent Conversations shortcut
- */
 @Composable
 fun HomeTabContent(
     uiState: DashboardUiState,
@@ -123,8 +113,21 @@ fun HomeTabContent(
     onRefreshFeed: () -> Unit = {},
     onBoostProfile: () -> Unit = {},
     onWatchRewardedAd: () -> Unit = {},
+    onOpenCreateStory: () -> Unit = {},
+    onOpenStory: (StoryRecord) -> Unit = {},
+    onOpenEditStatus: () -> Unit = {},
+    onOpenFriendsTab: () -> Unit = onOpenMembersTab,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val strings = LocalSogoStrings.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
+    val myUid = uiState.currentUserProfile?.userId
+
+    val onlineFriends = remember(uiState.onlineMembers, uiState.friendStatusByUserId) {
+        uiState.onlineMembers.filter { uiState.friendStatusByUserId[it.userId] == FriendStatus.FRIENDS }
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -143,9 +146,10 @@ fun HomeTabContent(
                 rewardCredits = rewardCredits,
                 isBoostingProfile = uiState.isBoostingProfile,
                 onEditProfile = onEditProfile,
+                onOpenEditStatus = onOpenEditStatus,
                 onBoostProfile = onBoostProfile,
                 onWatchRewardedAd = onWatchRewardedAd,
-                onOpenFriends = onOpenMembersTab,
+                onOpenFriends = onOpenFriendsTab,
                 onOpenOnline = {
                     if (!uiState.filter.onlineOnly) onToggleOnlineOnly()
                     onOpenMembersTab()
@@ -163,8 +167,8 @@ fun HomeTabContent(
             ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = BurgundyPrimary,
-                    border = BorderStroke(1.dp, GoldAccent),
+                    color = palette.burgundy,
+                    border = BorderStroke(1.dp, palette.gold),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -184,8 +188,8 @@ fun HomeTabContent(
 
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = MatteBlackSurfaceVariant,
-                    border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.5f)),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -196,7 +200,7 @@ fun HomeTabContent(
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                         Text(
                             text = "✨ Activities (${uiState.activityPosts.size})",
-                            color = GoldLight,
+                            color = accentHeader,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -205,34 +209,125 @@ fun HomeTabContent(
             }
         }
 
-        // 3. Search & Quick Presence Chips
+        // 3. 24h Stories Row
+        item(key = "home_stories_row") {
+            StoriesSection(
+                currentUserProfile = uiState.currentUserProfile,
+                stories = uiState.stories,
+                onAddStoryClick = onOpenCreateStory,
+                onOpenStory = onOpenStory
+            )
+        }
+
+        // 4. Online Friends Quick Strip
+        if (onlineFriends.isNotEmpty()) {
+            item(key = "home_online_friends_strip") {
+                Column(
+                    modifier = Modifier.testTag("home_online_friends_strip"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${strings.onlineFriendsTitle.uppercase()} (${onlineFriends.size})",
+                            color = OnlineGreen,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        TextButton(onClick = onOpenFriendsTab) {
+                            Text(strings.viewAll, color = accentHeader, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(items = onlineFriends, key = { "online_fr_${it.userId}" }) { friend ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(66.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectMember(friend) }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Box(modifier = Modifier.size(50.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .background(palette.burgundy)
+                                            .border(1.5.dp, OnlineGreen, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!friend.photoUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = friend.photoUrl,
+                                                contentDescription = friend.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = friend.displayName.take(1).uppercase(),
+                                                color = GoldLight,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(OnlineGreen)
+                                            .border(2.dp, palette.background, CircleShape)
+                                            .align(Alignment.BottomEnd)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = friend.displayName,
+                                    color = palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Search & Quick Presence Chips
         item(key = "home_search_and_chips") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = uiState.filter.searchQuery,
                     onValueChange = onUpdateSearchQuery,
                     placeholder = {
-                        Text("Search username, name, country, city or interests...", color = TextDim, fontSize = 12.sp)
+                        Text(strings.searchMembersPlaceholder, color = palette.textDim, fontSize = 12.sp)
                     },
                     leadingIcon = {
-                        Icon(imageVector = Icons.Default.Search, contentDescription = "Search members", tint = GoldAccent)
+                        Icon(imageVector = Icons.Default.Search, contentDescription = "Search members", tint = palette.gold)
                     },
                     trailingIcon = {
                         if (uiState.filter.searchQuery.isNotBlank()) {
                             IconButton(onClick = { onUpdateSearchQuery("") }) {
-                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear search", tint = TextMuted)
+                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear search", tint = palette.textMuted)
                             }
                         }
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextWhite,
-                        unfocusedTextColor = TextWhite,
-                        focusedBorderColor = GoldAccent,
-                        unfocusedBorderColor = OutlineSubtle,
-                        focusedContainerColor = MatteBlackSurface,
-                        unfocusedContainerColor = MatteBlackSurface
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.gold,
+                        unfocusedBorderColor = palette.outline,
+                        focusedContainerColor = palette.surface,
+                        unfocusedContainerColor = palette.surface
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -253,8 +348,8 @@ fun HomeTabContent(
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = OnlineGreen.copy(alpha = 0.2f),
                             selectedLabelColor = OnlineGreen,
-                            containerColor = MatteBlackSurfaceVariant,
-                            labelColor = TextMuted
+                            containerColor = palette.surfaceVariant,
+                            labelColor = palette.textMuted
                         )
                     )
                     FilterChip(
@@ -263,10 +358,10 @@ fun HomeTabContent(
                         label = { Text("🌙 Offline", fontSize = 11.sp) },
                         modifier = Modifier.testTag("offline_only_chip"),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BurgundyPrimary,
+                            selectedContainerColor = palette.burgundy,
                             selectedLabelColor = GoldLight,
-                            containerColor = MatteBlackSurfaceVariant,
-                            labelColor = TextMuted
+                            containerColor = palette.surfaceVariant,
+                            labelColor = palette.textMuted
                         )
                     )
                     FilterChip(
@@ -275,17 +370,17 @@ fun HomeTabContent(
                         label = { Text("💛 Friends (${uiState.friendsCount})", fontSize = 11.sp) },
                         modifier = Modifier.testTag("friends_only_chip"),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BurgundyPrimary,
+                            selectedContainerColor = palette.burgundy,
                             selectedLabelColor = GoldLight,
-                            containerColor = MatteBlackSurfaceVariant,
-                            labelColor = TextMuted
+                            containerColor = palette.surfaceVariant,
+                            labelColor = palette.textMuted
                         )
                     )
                 }
             }
         }
 
-        // 4. 💚 ONLINE USERS YOU MAY LIKE Carousel
+        // 6. Global Discovery / Online Users You May Like Carousel
         item(key = "online_users_you_may_like") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -319,12 +414,12 @@ fun HomeTabContent(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Refresh online feed",
-                                tint = if (uiState.isRefreshingFeed) TextDim else GoldAccent,
+                                tint = if (uiState.isRefreshingFeed) palette.textDim else palette.gold,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         TextButton(onClick = onOpenMembersTab) {
-                            Text("Discover All", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Discover All", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -332,8 +427,8 @@ fun HomeTabContent(
                 if (uiState.onlineMembersYouMayLike.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = MatteBlackCard,
-                        border = BorderStroke(1.dp, OutlineSubtle),
+                        color = palette.card,
+                        border = BorderStroke(1.dp, palette.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -342,14 +437,14 @@ fun HomeTabContent(
                         ) {
                             Text(
                                 text = "No online recommended members match right now",
-                                color = TextWhite,
+                                color = palette.textPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Check Discover All or adjust your dating preferences.",
-                                color = TextMuted,
+                                text = "Check Discover All or adjust your preferences.",
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -378,7 +473,219 @@ fun HomeTabContent(
             }
         }
 
-        // 5. Everyday Activities Highlight Preview
+        // 7. Recommended Friends Strip (Non-friends matched across global community)
+        val recommendedNonFriends = uiState.suggestedMatches
+            .filter { (uiState.friendStatusByUserId[it.profile.userId] ?: FriendStatus.NONE) == FriendStatus.NONE }
+            .take(8)
+        if (recommendedNonFriends.isNotEmpty()) {
+            item(key = "home_recommended_friends") {
+                Column(
+                    modifier = Modifier.testTag("home_recommended_friends_strip"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.recommendedFriendsTitle.uppercase(),
+                            color = accentHeader,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        TextButton(onClick = onOpenFriendsTab) {
+                            Text(strings.viewAll, color = accentHeader, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(items = recommendedNonFriends, key = { "sug_${it.profile.userId}" }) { rec ->
+                            val member = rec.profile
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = palette.card,
+                                border = BorderStroke(1.dp, palette.outline),
+                                modifier = Modifier
+                                    .width(154.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onSelectMember(member) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.burgundy),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (!member.photoUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = member.photoUrl,
+                                                    contentDescription = member.displayName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = member.displayName.take(1).uppercase(),
+                                                    color = GoldLight,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = member.displayName,
+                                                color = palette.textPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = member.country,
+                                                color = palette.textMuted,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onFriendAction(member) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 38.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.65f))
+                                    ) {
+                                        Text(
+                                            text = "+ Add Friend",
+                                            color = accentHeader,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Recent Conversations Preview
+        val recentConversations = uiState.conversations.take(3)
+        if (recentConversations.isNotEmpty() && myUid != null) {
+            item(key = "home_recent_conversations") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.card),
+                    border = BorderStroke(1.dp, palette.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_recent_conversations_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.recentConversationsTitle.uppercase(),
+                                color = accentHeader,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
+                            )
+                            TextButton(onClick = onOpenConversationsInbox) {
+                                Text(strings.viewAll, color = accentHeader, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        recentConversations.forEach { conv ->
+                            val otherUid = conv.participantUids.firstOrNull { it != myUid }
+                            val partner = otherUid?.let { uiState.knownUsersById[it] }
+                            if (partner != null) {
+                                val unread = myUid?.let { conv.unreadCountByUid[it] } ?: 0L
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelectMember(partner) }
+                                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.burgundy),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!partner.photoUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = partner.photoUrl,
+                                                contentDescription = partner.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = partner.displayName.take(1).uppercase(),
+                                                color = GoldLight,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = partner.displayName,
+                                            color = palette.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = conv.lastMessage?.takeIf { it.isNotBlank() } ?: "Open conversation",
+                                            color = palette.textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (unread > 0) {
+                                        Surface(shape = CircleShape, color = palette.burgundy) {
+                                            Text(
+                                                text = unread.toString(),
+                                                color = GoldLight,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 9. Everyday Activities Highlight Preview
         if (uiState.dashboardPreferences.showDailyActivitiesPreview) {
             item(key = "home_activities_preview") {
                 EverydayActivitiesHighlightCard(
@@ -390,13 +697,13 @@ fun HomeTabContent(
             }
         }
 
-        // 6. Incoming Friend Requests
+        // 10. Incoming Friend Requests
         if (uiState.incomingFriendRequests.isNotEmpty()) {
             item(key = "incoming_friend_requests") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                    border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.5f)),
+                    colors = CardDefaults.cardColors(containerColor = palette.card),
+                    border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -405,7 +712,7 @@ fun HomeTabContent(
                     ) {
                         Text(
                             text = "FRIEND REQUESTS (${uiState.incomingFriendRequests.size})",
-                            color = GoldLight,
+                            color = accentHeader,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp
@@ -418,13 +725,13 @@ fun HomeTabContent(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "${reqItem.senderProfile.displayName}, ${reqItem.senderProfile.age}",
-                                        color = TextWhite,
+                                        color = palette.textPrimary,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = "${reqItem.senderProfile.city ?: ""}, ${reqItem.senderProfile.country}",
-                                        color = TextMuted,
+                                        color = palette.textMuted,
                                         fontSize = 11.sp
                                     )
                                 }
@@ -432,13 +739,13 @@ fun HomeTabContent(
                                     onClick = { onDeclineFriendRequest(reqItem.senderProfile.userId) },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("Decline", color = TextMuted, fontSize = 11.sp)
+                                    Text("Decline", color = palette.textMuted, fontSize = 11.sp)
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Button(
                                     onClick = { onAcceptFriendRequest(reqItem.senderProfile.userId) },
                                     modifier = Modifier.heightIn(min = 48.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy)
                                 ) {
                                     Text("Accept", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -449,11 +756,12 @@ fun HomeTabContent(
             }
         }
 
+        // 11. Community Safety Card
         item(key = "home_community_safety") {
             Card(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                border = BorderStroke(1.dp, OutlineGold),
+                colors = CardDefaults.cardColors(containerColor = palette.card),
+                border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenSafetyGuidelines)
@@ -483,14 +791,14 @@ fun HomeTabContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "COMMUNITY SAFETY GUIDELINES",
-                            color = GoldLight,
+                            color = accentHeader,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.7.sp
                         )
                         Text(
                             text = "Private interaction tips, blocking & reporting tools",
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
@@ -500,10 +808,10 @@ fun HomeTabContent(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("home_safety_guidelines_button"),
-                        border = BorderStroke(1.dp, OutlineGold),
+                        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.65f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text("Read", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Read", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -521,6 +829,7 @@ private fun HeroProfileHeaderCard(
     rewardCredits: Int = 0,
     isBoostingProfile: Boolean = false,
     onEditProfile: () -> Unit,
+    onOpenEditStatus: () -> Unit = {},
     onBoostProfile: () -> Unit = {},
     onWatchRewardedAd: () -> Unit = {},
     onOpenFriends: () -> Unit,
@@ -531,6 +840,7 @@ private fun HeroProfileHeaderCard(
     val displayName = profile?.displayName?.takeIf { it.isNotBlank() } ?: "SOGO Member"
     val username = profile?.username?.takeIf { it.isNotBlank() }
     val bio = profile?.aboutMe?.takeIf { it.isNotBlank() } ?: "Say hi and share your everyday vibe on SOGO!"
+    val statusText = profile?.activityStatus?.takeIf { it.isNotBlank() } ?: "Set status"
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -545,7 +855,7 @@ private fun HeroProfileHeaderCard(
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        listOf(BurgundyDark.copy(alpha = 0.92f), MatteBlackCard, MatteBlackSurface)
+                        listOf(BurgundyDark.copy(alpha = 0.94f), MatteBlackCard, MatteBlackSurface)
                     )
                 )
                 .padding(16.dp)
@@ -582,7 +892,6 @@ private fun HeroProfileHeaderCard(
                             )
                         }
                     }
-                    // Neon Green Online Dot
                     Box(
                         modifier = Modifier
                             .size(16.dp)
@@ -596,17 +905,14 @@ private fun HeroProfileHeaderCard(
                 Spacer(modifier = Modifier.width(14.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = displayName,
-                            color = TextWhite,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
+                    Text(
+                        text = displayName,
+                        color = TextWhite,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     if (!username.isNullOrBlank()) {
                         Text(
                             text = "@$username",
@@ -639,8 +945,10 @@ private fun HeroProfileHeaderCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -657,59 +965,75 @@ private fun HeroProfileHeaderCard(
                     )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MatteBlackSurface.copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onOpenEditStatus() }
+                        .testTag("hero_activity_status_chip")
                 ) {
-                    Button(
-                        onClick = if (rewardCredits > 0) onBoostProfile else onWatchRewardedAd,
-                        enabled = !isBoostingProfile,
-                        modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .testTag("hero_boost_profile_button"),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RocketLaunch,
-                            contentDescription = "Boost Profile",
-                            tint = GoldLight,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (rewardCredits > 0) "Boost ($rewardCredits ⭐)" else "+1 ⭐ Ad",
-                            color = GoldLight,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = statusText,
+                        color = GoldLight,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
 
-                    OutlinedButton(
-                        onClick = onEditProfile,
-                        modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .testTag("hero_edit_profile_button"),
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, GoldAccent),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit Profile",
-                            tint = GoldLight,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Edit", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                Spacer(modifier = Modifier.weight(1f, fill = false))
+
+                Button(
+                    onClick = if (rewardCredits > 0) onBoostProfile else onWatchRewardedAd,
+                    enabled = !isBoostingProfile,
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .testTag("hero_boost_profile_button"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RocketLaunch,
+                        contentDescription = "Boost Profile",
+                        tint = GoldLight,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (rewardCredits > 0) "Boost ($rewardCredits ⭐)" else "+1 ⭐ Ad",
+                        color = GoldLight,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onEditProfile,
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .testTag("hero_edit_profile_button"),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, GoldAccent),
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit Profile",
+                        tint = GoldLight,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 4 Dynamic Live Counters (Friends, Online Now, Unread Messages, Likes Received)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -763,7 +1087,7 @@ private fun StatCounterBox(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MatteBlackSurface.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, OutlineSubtle),
+        border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.3f)),
         modifier = modifier
             .heightIn(min = 58.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -802,6 +1126,8 @@ private fun OnlineRecommendationCard(
     onAddFriend: () -> Unit,
     onVideoCall: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val member = recommended.profile
     val showAge = !member.hideAge
     val showLocation = !member.hideLocation
@@ -809,8 +1135,8 @@ private fun OnlineRecommendationCard(
 
     Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-        border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.55f)),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
+        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.5f)),
         modifier = Modifier
             .width(236.dp)
             .clickable { onViewProfile() }
@@ -858,7 +1184,6 @@ private fun OnlineRecommendationCard(
                         )
                 )
 
-                // Top Online + Match Badges
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -890,23 +1215,18 @@ private fun OnlineRecommendationCard(
                         Spacer(modifier = Modifier.width(1.dp))
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (recommended.mutualInterests.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = BurgundyPrimary.copy(alpha = 0.92f)
-                            ) {
-                                Text(
-                                    text = "${recommended.mutualInterests.size} mutual",
-                                    color = GoldLight,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                    if (recommended.mutualInterests.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = BurgundyPrimary.copy(alpha = 0.92f)
+                        ) {
+                            Text(
+                                text = "${recommended.mutualInterests.size} mutual",
+                                color = GoldLight,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
@@ -916,17 +1236,14 @@ private fun OnlineRecommendationCard(
                         .align(Alignment.BottomStart)
                         .padding(12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (showAge) "${member.displayName}, ${member.age}" else member.displayName,
-                            color = TextWhite,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
+                    Text(
+                        text = if (showAge) "${member.displayName}, ${member.age}" else member.displayName,
+                        color = TextWhite,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     if (!member.username.isNullOrBlank()) {
                         Text(text = "@${member.username}", color = GoldLight, fontSize = 10.sp)
                     }
@@ -954,7 +1271,7 @@ private fun OnlineRecommendationCard(
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = member.aboutMe?.takeIf { it.isNotBlank() } ?: "Ready to chat & meet on SOGO!",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -966,11 +1283,11 @@ private fun OnlineRecommendationCard(
                         interestTags.forEach { tag ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MatteBlackSurfaceVariant
+                                color = palette.surfaceVariant
                             ) {
                                 Text(
                                     text = tag,
-                                    color = GoldLight,
+                                    color = accentHeader,
                                     fontSize = 9.sp,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                 )
@@ -979,7 +1296,6 @@ private fun OnlineRecommendationCard(
                     }
                 }
 
-                // Quick Actions: Say Hi, Add Friend, Video Call, Chat Now
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -991,16 +1307,16 @@ private fun OnlineRecommendationCard(
                             .heightIn(min = 42.dp),
                         shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                        border = BorderStroke(1.dp, OutlineGold)
+                        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.65f))
                     ) {
                         Icon(
                             imageVector = Icons.Default.WavingHand,
                             contentDescription = "Say Hi",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("Say Hi", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("Say Hi", color = accentHeader, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
 
                     val (friendLabel, friendIcon) = when (friendStatus) {
@@ -1016,16 +1332,16 @@ private fun OnlineRecommendationCard(
                             .heightIn(min = 42.dp),
                         shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                        border = BorderStroke(1.dp, OutlineSubtle)
+                        border = BorderStroke(1.dp, palette.outline)
                     ) {
                         Icon(
                             imageVector = friendIcon,
                             contentDescription = friendLabel,
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text(friendLabel, color = TextWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(friendLabel, color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -1040,7 +1356,7 @@ private fun OnlineRecommendationCard(
                             .heightIn(min = 44.dp),
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Chat,

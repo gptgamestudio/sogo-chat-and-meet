@@ -25,10 +25,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,11 +59,16 @@ import com.example.ads.MovableBottomAdBanner
 import com.example.ads.findActivity
 import com.example.call.CallNotificationTapEvent
 import com.example.call.CallPhase
+import com.example.call.CallRingtoneConfig
+import com.example.call.CallRingtonePlayer
 import com.example.call.CallViewModel
+import com.example.call.IncomingCallAlertService
 import com.example.call.IncomingCallNotificationHelper
 import com.example.call.LiveCallOverlay
+import com.example.call.OngoingCallService
 import com.example.data.model.FriendStatus
 import com.example.data.model.UserProfile
+import com.example.data.preferences.AppPreferencesStore
 import com.example.data.repository.SogoRepository
 import com.example.ui.admin.OwnerAdminScreen
 import com.example.ui.auth.AppSessionDestination
@@ -72,19 +79,21 @@ import com.example.ui.auth.UnsupportedSessionRecoveryScreen
 import com.example.ui.auth.resolveAppSessionDestination
 import com.example.ui.auth.signOut
 import com.example.ui.chat.ChatViewModel
+import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.chat.ProfileAndChatScreen
 import com.example.ui.dashboard.MainDashboardScreen
 import com.example.ui.dashboard.MainDashboardViewModel
+import com.example.ui.localization.LocalSogoStrings
+import com.example.ui.localization.resolveSogoStrings
 import com.example.ui.profile.MemberProfileSetupScreen
-import com.example.ui.theme.MatteBlackBackground
-import com.example.ui.theme.OffWhiteText
 import com.example.ui.theme.PhilippineGold
-import com.example.ui.theme.SecondaryMuted
 import com.example.ui.theme.SogoChatTheme
+import com.example.ui.theme.ThemeMode
+import com.example.update.AppUpdateCheckState
+import com.example.update.AppUpdateManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.messaging.FirebaseMessaging
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -95,20 +104,58 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        (application as? SogoApplication)?.adMobManager?.gatherConsentAndInitialize(this)
         enableEdgeToEdge()
         IncomingCallNotificationHelper.ensureNotificationChannel(this)
         handleIncomingCallIntent(intent)
         setContent {
             val pendingCallEvent by pendingCallNotificationEvent.collectAsState()
-            SogoChatTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MatteBlackBackground
-                ) {
-                    AppContent(
-                        pendingCallEvent = pendingCallEvent,
-                        onConsumeCallEvent = { pendingCallNotificationEvent.value = null }
-                    )
+            val prefsStore = remember(applicationContext) { AppPreferencesStore(applicationContext) }
+            val themeMode by prefsStore.themeMode.collectAsState(initial = ThemeMode.DARK)
+            val uiLanguageCode by prefsStore.uiLanguageCode.collectAsState(initial = "en")
+            val messageAppearance by prefsStore.messageAppearance.collectAsState(initial = MessageAppearanceConfig())
+            val callRingtoneConfig by prefsStore.callRingtoneConfig.collectAsState(initial = CallRingtoneConfig())
+            val coroutineScope = rememberCoroutineScope()
+            LaunchedEffect(callRingtoneConfig) {
+                CallRingtonePlayer.shared(applicationContext).updateCachedConfig(callRingtoneConfig)
+            }
+
+            SogoChatTheme(themeMode = themeMode) {
+                CompositionLocalProvider(LocalSogoStrings provides resolveSogoStrings(uiLanguageCode)) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        AppContent(
+                            pendingCallEvent = pendingCallEvent,
+                            onConsumeCallEvent = { pendingCallNotificationEvent.value = null },
+                            themeMode = themeMode,
+                            uiLanguageCode = uiLanguageCode,
+                            messageAppearance = messageAppearance,
+                            callRingtoneConfig = callRingtoneConfig,
+                            onChangeThemeMode = { mode ->
+                                coroutineScope.launch { prefsStore.setThemeMode(mode) }
+                            },
+                            onChangeUiLanguage = { code ->
+                                coroutineScope.launch { prefsStore.setUiLanguageCode(code) }
+                            },
+                            onSaveMessageAppearance = { config ->
+                                coroutineScope.launch { prefsStore.saveMessageAppearance(config) }
+                            },
+                            onResetMessageAppearance = {
+                                coroutineScope.launch { prefsStore.resetMessageAppearance() }
+                            },
+                            onSaveCallRingtoneConfig = { config ->
+                                CallRingtonePlayer.shared(applicationContext).updateCachedConfig(config)
+                                coroutineScope.launch { prefsStore.saveCallRingtoneConfig(config) }
+                            },
+                            onResetCallRingtoneConfig = {
+                                CallRingtonePlayer.shared(applicationContext).updateCachedConfig(CallRingtoneConfig())
+                                coroutineScope.launch { prefsStore.resetCallRingtoneConfig() }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -130,7 +177,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppContent(
     pendingCallEvent: CallNotificationTapEvent? = null,
-    onConsumeCallEvent: () -> Unit = {}
+    onConsumeCallEvent: () -> Unit = {},
+    themeMode: ThemeMode = ThemeMode.DARK,
+    uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
+    onChangeThemeMode: (ThemeMode) -> Unit = {},
+    onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -178,7 +235,28 @@ fun AppContent(
             authListener.markSignedOut("user_sign_out")
         },
         pendingCallEvent = pendingCallEvent,
-        onConsumeCallEvent = onConsumeCallEvent
+        onConsumeCallEvent = onConsumeCallEvent,
+        memberFlowContent = { uid, nonce, name, photo, signOutCallback ->
+            PostLoginFlow(
+                currentUserId = uid,
+                sessionNonce = nonce,
+                googleDisplayName = name,
+                googlePhotoUrl = photo,
+                onSignOut = signOutCallback,
+                pendingCallEvent = pendingCallEvent,
+                onConsumeCallEvent = onConsumeCallEvent,
+                themeMode = themeMode,
+                uiLanguageCode = uiLanguageCode,
+                messageAppearance = messageAppearance,
+                callRingtoneConfig = callRingtoneConfig,
+                onChangeThemeMode = onChangeThemeMode,
+                onChangeUiLanguage = onChangeUiLanguage,
+                onSaveMessageAppearance = onSaveMessageAppearance,
+                onResetMessageAppearance = onResetMessageAppearance,
+                onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                onResetCallRingtoneConfig = onResetCallRingtoneConfig
+            )
+        }
     )
 }
 
@@ -257,7 +335,17 @@ fun PostLoginFlow(
     googlePhotoUrl: String? = null,
     onSignOut: () -> Unit,
     pendingCallEvent: CallNotificationTapEvent? = null,
-    onConsumeCallEvent: () -> Unit = {}
+    onConsumeCallEvent: () -> Unit = {},
+    themeMode: ThemeMode = ThemeMode.DARK,
+    uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
+    onChangeThemeMode: (ThemeMode) -> Unit = {},
+    onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -292,7 +380,7 @@ fun PostLoginFlow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0F0E11)),
+                    .background(MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -305,7 +393,7 @@ fun PostLoginFlow(
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "SOGO CHAT AND MEET",
-                        color = PhilippineGold,
+                        color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 2.sp,
                         fontSize = 15.sp
@@ -313,7 +401,7 @@ fun PostLoginFlow(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Validating account & opening dashboard...",
-                        color = SecondaryMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
@@ -325,7 +413,7 @@ fun PostLoginFlow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0F0E11))
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(28.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -335,7 +423,7 @@ fun PostLoginFlow(
                 ) {
                     Text(
                         text = "Unable to Open Member Dashboard",
-                        color = PhilippineGold,
+                        color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
                         textAlign = TextAlign.Center
@@ -343,7 +431,7 @@ fun PostLoginFlow(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = uiState.profileLoadError ?: "Could not verify your SOGO profile right now.",
-                        color = OffWhiteText,
+                        color = MaterialTheme.colorScheme.onBackground,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center
                     )
@@ -358,7 +446,7 @@ fun PostLoginFlow(
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Sign Out", color = OffWhiteText)
+                            Text("Sign Out", color = MaterialTheme.colorScheme.onBackground)
                         }
                         Button(
                             onClick = { dashboardViewModel.retrySession(currentUserId) },
@@ -400,6 +488,17 @@ fun PostLoginFlow(
                         relationshipStatus = relationshipStatus
                     )
                 },
+                onSaveGlobalLanguages = { langs, prefLang ->
+                    dashboardViewModel.updateLanguageAndPrivacySettings(
+                        languages = langs,
+                        preferredLanguage = prefLang,
+                        activityStatus = null,
+                        profilePrivacy = "PUBLIC",
+                        storyPrivacy = "PUBLIC",
+                        messageRequestMode = "EVERYONE"
+                    )
+                    onChangeUiLanguage(prefLang)
+                },
                 onSignOut = {
                     signOut(credentialManager, coroutineScope, onSignOut)
                 }
@@ -414,7 +513,20 @@ fun PostLoginFlow(
                 dashboardViewModel = dashboardViewModel,
                 pendingCallEvent = pendingCallEvent,
                 onConsumeCallEvent = onConsumeCallEvent,
+                themeMode = themeMode,
+                uiLanguageCode = uiLanguageCode,
+                messageAppearance = messageAppearance,
+                callRingtoneConfig = callRingtoneConfig,
+                onChangeThemeMode = onChangeThemeMode,
+                onChangeUiLanguage = onChangeUiLanguage,
+                onSaveMessageAppearance = onSaveMessageAppearance,
+                onResetMessageAppearance = onResetMessageAppearance,
+                onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                onResetCallRingtoneConfig = onResetCallRingtoneConfig,
                 onSignOut = {
+                    CallRingtonePlayer.shared(context).stopAll()
+                    IncomingCallAlertService.stop(context)
+                    OngoingCallService.stop(context)
                     dashboardViewModel.setPresence(false, force = true)
                     signOut(credentialManager, coroutineScope, onSignOut)
                 }
@@ -430,6 +542,16 @@ fun TwoDestinationNavigator(
     dashboardViewModel: MainDashboardViewModel,
     pendingCallEvent: CallNotificationTapEvent? = null,
     onConsumeCallEvent: () -> Unit = {},
+    themeMode: ThemeMode = ThemeMode.DARK,
+    uiLanguageCode: String = "en",
+    messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
+    onChangeThemeMode: (ThemeMode) -> Unit = {},
+    onChangeUiLanguage: (String) -> Unit = {},
+    onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
+    onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -439,10 +561,15 @@ fun TwoDestinationNavigator(
     val adMobManager = remember(context) {
         (context.applicationContext as? SogoApplication)?.adMobManager
     }
+    val isAdSdkInitialized by (adMobManager?.isSdkInitialized?.collectAsState()
+        ?: remember { mutableStateOf(false) })
     val adStatusMessage by (adMobManager?.adStatusMessage?.collectAsState()
         ?: remember { mutableStateOf(null) })
     val rewardCredits by (adMobManager?.rewardCredits?.collectAsState()
         ?: remember { mutableStateOf(0) })
+    val appUpdateManager = remember(context) { AppUpdateManager(context) }
+    val appUpdateState by appUpdateManager.state.collectAsState()
+    val isAppUpdateBannerDismissed by appUpdateManager.isBannerDismissed.collectAsState()
 
     // Lifecycle-based Real-time Online Status + Ad preload on resume
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -502,6 +629,7 @@ fun TwoDestinationNavigator(
             val repo = SogoRepository(SogoRepository.getFirestoreInstance(context), Firebase.auth)
             repo.saveFcmToken(token)
         }
+        appUpdateManager.checkForUpdate(manual = false)
     }
 
     LaunchedEffect(callUiState.phase) {
@@ -709,7 +837,30 @@ fun TwoDestinationNavigator(
                     if (dashboardState.isOwnerCandidate) {
                         showOwnerAdminDashboard = true
                     }
-                }
+                },
+                appUpdateState = appUpdateState,
+                isAppUpdateBannerDismissed = isAppUpdateBannerDismissed,
+                onCheckForUpdate = {
+                    coroutineScope.launch {
+                        appUpdateManager.checkForUpdate(manual = true)
+                    }
+                },
+                onDownloadAppUpdate = { apkUrl ->
+                    appUpdateManager.openDownloadInBrowser(context, apkUrl)
+                },
+                onDismissAppUpdate = {
+                    appUpdateManager.dismissBanner()
+                },
+                themeMode = themeMode,
+                uiLanguageCode = uiLanguageCode,
+                messageAppearance = messageAppearance,
+                callRingtoneConfig = callRingtoneConfig,
+                onChangeThemeMode = onChangeThemeMode,
+                onChangeUiLanguage = onChangeUiLanguage,
+                onSaveMessageAppearance = onSaveMessageAppearance,
+                onResetMessageAppearance = onResetMessageAppearance,
+                onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                onResetCallRingtoneConfig = onResetCallRingtoneConfig
             )
         } else {
             // SCREEN 2 — PERSONAL PROFILE AND PRIVATE CHAT
@@ -732,6 +883,10 @@ fun TwoDestinationNavigator(
                     isFollowing = dashboardState.followingIds.contains(partner.userId),
                     isFavorited = dashboardState.favoriteIds.contains(partner.userId),
                     isLiked = dashboardState.profileLikesGivenIds.contains(partner.userId),
+                    targetLanguageCode = uiLanguageCode,
+                    messageAppearance = messageAppearance,
+                    onSaveMessageAppearance = onSaveMessageAppearance,
+                    onResetMessageAppearance = onResetMessageAppearance,
                     onFriendActionClick = {
                         when (partnerFriendStatus) {
                             FriendStatus.NONE -> dashboardViewModel.sendFriendRequest(partner.userId)
@@ -749,6 +904,7 @@ fun TwoDestinationNavigator(
                     onSayHi = { dashboardViewModel.sendSayHi(partner) },
                     onStartAudioCall = { launchOutgoingCallWithPermission(partner, "AUDIO") },
                     onStartVideoCall = { launchOutgoingCallWithPermission(partner, "VIDEO") },
+                    onBlockMember = { dashboardViewModel.blockUser(partner.userId) },
                     onBack = {
                         chatViewModel.clearActiveChat()
                         if (adMobManager != null) {
@@ -766,6 +922,7 @@ fun TwoDestinationNavigator(
         if (adMobManager != null && callUiState.phase == CallPhase.IDLE) {
             MovableBottomAdBanner(
                 bannerUnitId = adMobManager.bannerUnitId,
+                isSdkReady = isAdSdkInitialized,
                 defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 76.dp else 0.dp
             )
         }

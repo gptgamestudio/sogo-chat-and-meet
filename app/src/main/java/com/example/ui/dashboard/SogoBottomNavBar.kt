@@ -21,15 +21,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -39,40 +39,38 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BurgundyDark
-import com.example.ui.theme.BurgundyPrimary
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.TextMuted
+import com.example.ui.localization.LocalSogoStrings
+import com.example.ui.theme.LocalSogoPalette
 
 enum class SogoBottomTab(val label: String, val tag: String) {
-    DISCOVER("Discover", "bottom_nav_discover"),
-    LIKES("Likes", "bottom_nav_likes"),
-    MATCHES("Matches", "bottom_nav_matches"),
-    CHAT("Chat", "bottom_nav_chat"),
-    PROFILE("Profile", "bottom_nav_profile")
+    HOME("HOME", "bottom_nav_home"),
+    DISCOVER("DISCOVER", "bottom_nav_discover"),
+    FRIENDS("FRIENDS", "bottom_nav_friends"),
+    MESSAGES("MESSAGES", "bottom_nav_messages"),
+    PROFILE("PROFILE", "bottom_nav_profile")
 }
 
 @Composable
 fun SogoBottomNavBar(
     selectedTab: SogoBottomTab,
     onSelectTab: (SogoBottomTab) -> Unit,
-    likesBadgeCount: Int = 0,
-    matchesBadgeCount: Int = 0,
+    friendsBadgeCount: Int = 0,
     unreadChatCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val strings = LocalSogoStrings.current
+
     Surface(
-        color = MatteBlackSurface.copy(alpha = 0.98f),
-        border = BorderStroke(1.dp, OutlineGold.copy(alpha = 0.45f)),
+        color = palette.navBarBackground.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.38f)),
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
         shadowElevation = 10.dp,
         modifier = modifier.fillMaxWidth()
@@ -86,7 +84,17 @@ fun SogoBottomNavBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomTabItem(
-                label = SogoBottomTab.DISCOVER.label,
+                label = strings.navHome,
+                selectedIcon = Icons.Filled.Home,
+                unselectedIcon = Icons.Outlined.Home,
+                selected = selectedTab == SogoBottomTab.HOME,
+                badgeCount = 0,
+                testTag = SogoBottomTab.HOME.tag,
+                onClick = { onSelectTab(SogoBottomTab.HOME) },
+                modifier = Modifier.weight(1f)
+            )
+            BottomTabItem(
+                label = strings.navDiscover,
                 selectedIcon = Icons.Filled.Explore,
                 unselectedIcon = Icons.Outlined.Explore,
                 selected = selectedTab == SogoBottomTab.DISCOVER,
@@ -96,37 +104,27 @@ fun SogoBottomNavBar(
                 modifier = Modifier.weight(1f)
             )
             BottomTabItem(
-                label = SogoBottomTab.LIKES.label,
-                selectedIcon = Icons.Filled.Favorite,
-                unselectedIcon = Icons.Outlined.FavoriteBorder,
-                selected = selectedTab == SogoBottomTab.LIKES,
-                badgeCount = likesBadgeCount,
-                testTag = SogoBottomTab.LIKES.tag,
-                onClick = { onSelectTab(SogoBottomTab.LIKES) },
+                label = strings.navFriends,
+                selectedIcon = Icons.Filled.Group,
+                unselectedIcon = Icons.Outlined.Group,
+                selected = selectedTab == SogoBottomTab.FRIENDS,
+                badgeCount = friendsBadgeCount,
+                testTag = SogoBottomTab.FRIENDS.tag,
+                onClick = { onSelectTab(SogoBottomTab.FRIENDS) },
                 modifier = Modifier.weight(1f)
             )
             BottomTabItem(
-                label = SogoBottomTab.MATCHES.label,
-                selectedIcon = Icons.Filled.AutoAwesome,
-                unselectedIcon = Icons.Outlined.AutoAwesome,
-                selected = selectedTab == SogoBottomTab.MATCHES,
-                badgeCount = matchesBadgeCount,
-                testTag = SogoBottomTab.MATCHES.tag,
-                onClick = { onSelectTab(SogoBottomTab.MATCHES) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                label = SogoBottomTab.CHAT.label,
+                label = strings.navMessages,
                 selectedIcon = Icons.Filled.ChatBubble,
                 unselectedIcon = Icons.Outlined.ChatBubbleOutline,
-                selected = selectedTab == SogoBottomTab.CHAT,
+                selected = selectedTab == SogoBottomTab.MESSAGES,
                 badgeCount = unreadChatCount,
-                testTag = SogoBottomTab.CHAT.tag,
-                onClick = { onSelectTab(SogoBottomTab.CHAT) },
+                testTag = SogoBottomTab.MESSAGES.tag,
+                onClick = { onSelectTab(SogoBottomTab.MESSAGES) },
                 modifier = Modifier.weight(1f)
             )
             BottomTabItem(
-                label = SogoBottomTab.PROFILE.label,
+                label = strings.navProfile,
                 selectedIcon = Icons.Filled.Person,
                 unselectedIcon = Icons.Outlined.Person,
                 selected = selectedTab == SogoBottomTab.PROFILE,
@@ -150,12 +148,14 @@ private fun BottomTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val activeAccent = if (palette.isDark) palette.goldSoft else palette.burgundy
     val iconColor by animateColorAsState(
-        targetValue = if (selected) GoldLight else TextMuted,
+        targetValue = if (selected) activeAccent else palette.textMuted,
         label = "navIconColor"
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) GoldLight else TextMuted,
+        targetValue = if (selected) activeAccent else palette.textMuted,
         label = "navTextColor"
     )
 
@@ -164,7 +164,7 @@ private fun BottomTabItem(
             .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (selected) BurgundyDark.copy(alpha = 0.55f) else MatteBlackSurface.copy(alpha = 0f)
+                if (selected) palette.burgundyContainer.copy(alpha = 0.65f) else Color.Transparent
             )
             .clickable { onClick() }
             .padding(vertical = 6.dp, horizontal = 4.dp)
@@ -182,12 +182,12 @@ private fun BottomTabItem(
             if (badgeCount > 0) {
                 Surface(
                     shape = CircleShape,
-                    color = BurgundyPrimary,
+                    color = palette.burgundy,
                     modifier = Modifier.offset(x = 8.dp, y = (-4).dp)
                 ) {
                     Text(
                         text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                        color = GoldLight,
+                        color = if (palette.isDark) palette.goldSoft else Color.White,
                         fontSize = 8.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -210,7 +210,7 @@ private fun BottomTabItem(
                 modifier = Modifier
                     .size(width = 16.dp, height = 2.dp)
                     .clip(CircleShape)
-                    .background(GoldAccent)
+                    .background(activeAccent)
             )
         }
     }

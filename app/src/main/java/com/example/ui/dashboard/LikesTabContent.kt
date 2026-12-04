@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,18 +57,9 @@ import com.example.data.model.UserProfile
 import com.example.ui.common.CountryFlagHelper
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.theme.AlertRed
-import com.example.ui.theme.BurgundyPrimary
-import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackBackground
-import com.example.ui.theme.MatteBlackCard
-import com.example.ui.theme.MatteBlackSurfaceVariant
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.OutlineGold
-import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextWhite
 
 @Composable
 fun LikesTabContent(
@@ -81,6 +71,8 @@ fun LikesTabContent(
     onSelectMember: (UserProfile) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     var selectedSubTab by remember { mutableIntStateOf(0) }
     val membersById = remember(uiState.knownUsersById, uiState.members) {
         uiState.knownUsersById + uiState.members.associateBy { it.userId }
@@ -105,28 +97,48 @@ fun LikesTabContent(
                 selected = selectedSubTab == 0,
                 onClick = { selectedSubTab = 0 },
                 label = { Text("Dating Likes (${pendingIncomingLikes.size})") },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = palette.burgundy,
+                    selectedLabelColor = GoldLight,
+                    containerColor = palette.surfaceVariant,
+                    labelColor = palette.textPrimary
+                ),
                 modifier = Modifier.testTag("likes_subtab_dating")
             )
             FilterChip(
                 selected = selectedSubTab == 1,
                 onClick = { selectedSubTab = 1 },
                 label = { Text("Friend Requests (${uiState.incomingFriendRequests.size})") },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = palette.burgundy,
+                    selectedLabelColor = GoldLight,
+                    containerColor = palette.surfaceVariant,
+                    labelColor = palette.textPrimary
+                ),
                 modifier = Modifier.testTag("likes_subtab_requests")
             )
             FilterChip(
                 selected = selectedSubTab == 2,
                 onClick = { selectedSubTab = 2 },
                 label = { Text("Profile Likes & Visits") },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = palette.burgundy,
+                    selectedLabelColor = GoldLight,
+                    containerColor = palette.surfaceVariant,
+                    labelColor = palette.textPrimary
+                ),
                 modifier = Modifier.testTag("likes_subtab_activity")
             )
             FilterChip(
                 selected = selectedSubTab == 3,
                 onClick = { selectedSubTab = 3 },
                 label = { Text("Sent (${uiState.datingLikesGivenIds.size})") },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = palette.burgundy,
+                    selectedLabelColor = GoldLight,
+                    containerColor = palette.surfaceVariant,
+                    labelColor = palette.textPrimary
+                ),
                 modifier = Modifier.testTag("likes_subtab_sent")
             )
         }
@@ -151,8 +163,8 @@ fun LikesTabContent(
                             val sender = membersById[like.likerId]
                             Card(
                                 shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                                border = BorderStroke(1.dp, if (like.isSuperLike) GoldLight else OutlineGold),
+                                colors = CardDefaults.cardColors(containerColor = palette.card),
+                                border = BorderStroke(1.dp, if (like.isSuperLike) accentHeader else palette.gold.copy(alpha = 0.7f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -174,7 +186,7 @@ fun LikesTabContent(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
                                                 text = sender?.let { "${it.displayName}, ${it.age}" } ?: displayName,
-                                                color = TextWhite,
+                                                color = palette.textPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
@@ -182,7 +194,7 @@ fun LikesTabContent(
                                             )
                                             if (like.isSuperLike) {
                                                 Spacer(modifier = Modifier.width(6.dp))
-                                                Icon(imageVector = Icons.Default.Star, contentDescription = "Super Like", tint = GoldLight, modifier = Modifier.size(15.dp))
+                                                Icon(imageVector = Icons.Default.Star, contentDescription = "Super Like", tint = accentHeader, modifier = Modifier.size(15.dp))
                                             }
                                         }
                                         Text(
@@ -191,7 +203,7 @@ fun LikesTabContent(
                                             } else {
                                                 MemberPresenceFormatter.formatRelativeTimeShort(like.createdAt)
                                             },
-                                            color = TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -210,7 +222,7 @@ fun LikesTabContent(
                                     Button(
                                         onClick = { if (sender != null) onLikeBack(sender) },
                                         enabled = sender != null,
-                                        colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy),
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -240,8 +252,8 @@ fun LikesTabContent(
                             val sender = item.senderProfile
                             Card(
                                 shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                                border = BorderStroke(1.dp, OutlineGold),
+                                colors = CardDefaults.cardColors(containerColor = palette.card),
+                                border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.7f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -256,13 +268,13 @@ fun LikesTabContent(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "${sender.displayName}, ${sender.age}",
-                                            color = TextWhite,
+                                            color = palette.textPrimary,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = "Sent you a friend request",
-                                            color = TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -281,9 +293,9 @@ fun LikesTabContent(
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Check, contentDescription = "Accept", tint = MatteBlackBackground, modifier = Modifier.size(16.dp))
+                                        Icon(imageVector = Icons.Default.Check, contentDescription = "Accept", tint = palette.background, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Accept", color = MatteBlackBackground, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Accept", color = palette.background, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -303,7 +315,7 @@ fun LikesTabContent(
                     } else {
                         if (uiState.profileLikesReceived.isNotEmpty()) {
                             item {
-                                Text("PROFILE LIKES (${uiState.profileLikesReceived.size})", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("PROFILE LIKES (${uiState.profileLikesReceived.size})", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                             }
                             items(items = uiState.profileLikesReceived, key = { it.likeId }) { like ->
                                 val member = membersById[like.likerId]
@@ -317,7 +329,7 @@ fun LikesTabContent(
                         }
                         if (uiState.profileVisitors.isNotEmpty()) {
                             item {
-                                Text("RECENT VISITORS (${uiState.profileVisitors.size})", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("RECENT VISITORS (${uiState.profileVisitors.size})", color = accentHeader, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                             }
                             items(items = uiState.profileVisitors, key = { it.visitId }) { visit ->
                                 val member = membersById[visit.visitorId]
@@ -365,10 +377,11 @@ private fun SimpleMemberActivityRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MatteBlackCard,
-        border = BorderStroke(1.dp, OutlineSubtle),
+        color = palette.card,
+        border = BorderStroke(1.dp, palette.outline),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -381,8 +394,8 @@ private fun SimpleMemberActivityRow(
             LikesAvatar(name = name, photoUrl = photoUrl)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = name, color = TextWhite, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(text = subtitle, color = TextMuted, fontSize = 12.sp)
+                Text(text = name, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(text = subtitle, color = palette.textMuted, fontSize = 12.sp)
             }
         }
     }
@@ -390,11 +403,12 @@ private fun SimpleMemberActivityRow(
 
 @Composable
 private fun LikesAvatar(name: String, photoUrl: String?) {
+    val palette = LocalSogoPalette.current
     Box(
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(BurgundyPrimary),
+            .background(palette.burgundy),
         contentAlignment = Alignment.Center
     ) {
         if (!photoUrl.isNullOrBlank()) {
@@ -420,10 +434,12 @@ private fun EmptyLikesCard(
     title: String,
     subtitle: String
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-        border = BorderStroke(1.dp, OutlineSubtle),
+        colors = CardDefaults.cardColors(containerColor = palette.card),
+        border = BorderStroke(1.dp, palette.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -431,9 +447,9 @@ private fun EmptyLikesCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(36.dp))
-            Text(text = title, color = TextWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(text = subtitle, color = TextMuted, fontSize = 12.sp)
+            Icon(imageVector = icon, contentDescription = null, tint = accentHeader, modifier = Modifier.size(36.dp))
+            Text(text = title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(text = subtitle, color = palette.textMuted, fontSize = 12.sp)
         }
     }
 }

@@ -59,11 +59,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.GoldLight
-import com.example.ui.theme.MatteBlackSurface
-import com.example.ui.theme.MatteBlackSurfaceVariant
-import com.example.ui.theme.TextMuted
+import com.example.ui.theme.LocalSogoPalette
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
@@ -76,11 +72,12 @@ import kotlin.math.roundToInt
 /**
  * Compact AdMob banner anchored at the very bottom of the screen by default and freely
  * draggable up and down via touch within safe screen bounds.
- * Automatically hides while the on-screen keyboard (IME) is open.
+ * Automatically hides while the on-screen keyboard (IME) is open and releases native AdView cleanly.
  */
 @Composable
 fun MovableBottomAdBanner(
     bannerUnitId: String,
+    isSdkReady: Boolean = true,
     defaultBottomPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -90,14 +87,30 @@ fun MovableBottomAdBanner(
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     if (imeBottomPx > 0) return
 
+    val palette = LocalSogoPalette.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var adViewRef by remember(bannerUnitId) { mutableStateOf<AdView?>(null) }
+    var bannerRetryCount by remember(bannerUnitId) { mutableIntStateOf(0) }
+    var hasLoadedOnce by remember(bannerUnitId) { mutableStateOf(false) }
+
+    LaunchedEffect(isSdkReady, adViewRef) {
+        val adView = adViewRef
+        if (isSdkReady && adView != null && !hasLoadedOnce) {
+            runCatching { adView.loadAd(AdRequest.Builder().build()) }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, adViewRef) {
         val adView = adViewRef
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> adView?.resume()
+                Lifecycle.Event.ON_RESUME -> {
+                    bannerRetryCount = 0
+                    adView?.resume()
+                    if (adView != null && !hasLoadedOnce) {
+                        runCatching { adView.loadAd(AdRequest.Builder().build()) }
+                    }
+                }
                 Lifecycle.Event.ON_PAUSE -> adView?.pause()
                 else -> Unit
             }
@@ -105,13 +118,6 @@ fun MovableBottomAdBanner(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    DisposableEffect(bannerUnitId) {
-        onDispose {
-            adViewRef?.destroy()
-            adViewRef = null
         }
     }
 
@@ -158,8 +164,8 @@ fun MovableBottomAdBanner(
                     bottomStart = 10.dp,
                     bottomEnd = 10.dp
                 ),
-                color = MatteBlackSurface.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                color = palette.surface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.45f)),
                 shadowElevation = 6.dp
             ) {
                 Column(
@@ -171,7 +177,7 @@ fun MovableBottomAdBanner(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(22.dp)
-                            .background(MatteBlackSurfaceVariant.copy(alpha = 0.85f))
+                            .background(palette.surfaceVariant.copy(alpha = 0.85f))
                             .padding(horizontal = 10.dp)
                             .semantics {
                                 contentDescription = "Move ad banner up or down"
@@ -182,7 +188,7 @@ fun MovableBottomAdBanner(
                     ) {
                         Text(
                             text = "AD",
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.8.sp
@@ -197,13 +203,13 @@ fun MovableBottomAdBanner(
                                     .width(28.dp)
                                     .height(3.dp)
                                     .clip(CircleShape)
-                                    .background(GoldAccent.copy(alpha = 0.8f))
+                                    .background(palette.gold.copy(alpha = 0.8f))
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
                                 imageVector = Icons.Default.DragHandle,
                                 contentDescription = "Drag ad banner up or down",
-                                tint = GoldAccent,
+                                tint = palette.gold,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -219,29 +225,28 @@ fun MovableBottomAdBanner(
                             ) {
                                 Text(
                                     text = "Down",
-                                    color = GoldLight,
+                                    color = palette.goldSoft,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Dock ad banner back to bottom",
-                                    tint = GoldLight,
+                                    tint = palette.goldSoft,
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
                         } else {
                             Text(
                                 text = "Move ↕",
-                                color = TextMuted,
+                                color = palette.textMuted,
                                 fontSize = 9.sp
                             )
                         }
                     }
 
-                    // Compact 320x50 AdMob Banner
+                    // Compact 320x50 live production AdMob Banner
                     val bannerScope = rememberCoroutineScope()
-                    var bannerRetryCount by remember(bannerUnitId) { mutableIntStateOf(0) }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -265,16 +270,20 @@ fun MovableBottomAdBanner(
                                         adListener = object : AdListener() {
                                             override fun onAdLoaded() {
                                                 bannerRetryCount = 0
+                                                hasLoadedOnce = true
                                             }
 
                                             override fun onAdFailedToLoad(error: LoadAdError) {
-                                                if (bannerRetryCount < 2) {
+                                                if (bannerRetryCount < 3) {
                                                     bannerRetryCount++
                                                     val targetView = this@apply
+                                                    val delayMs = 20_000L * bannerRetryCount
                                                     bannerScope.launch {
-                                                        delay(25_000L)
-                                                        runCatching {
-                                                            targetView.loadAd(AdRequest.Builder().build())
+                                                        delay(delayMs)
+                                                        if (adViewRef === targetView) {
+                                                            runCatching {
+                                                                targetView.loadAd(AdRequest.Builder().build())
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -286,6 +295,17 @@ fun MovableBottomAdBanner(
                                     }
                                 } catch (_: Throwable) {
                                     android.widget.FrameLayout(ctx)
+                                }
+                            },
+                            onRelease = { view ->
+                                if (view is AdView) {
+                                    runCatching {
+                                        view.pause()
+                                        view.destroy()
+                                    }
+                                }
+                                if (adViewRef === view) {
+                                    adViewRef = null
                                 }
                             }
                         )

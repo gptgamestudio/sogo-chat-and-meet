@@ -36,8 +36,8 @@ jobs:
           node -e 'JSON.parse(require("fs").readFileSync("firestore.indexes.json", "utf8"))'
           python3 -c 'import xml.etree.ElementTree as ET; ET.parse("sitemap.xml"); ET.parse("app/src/main/res/values/strings.xml")'
           python3 - <<'PY'
-          import os, sys
-          for required in ("app-ads.txt", "robots.txt", "index.html"):
+          import os, sys, xml.etree.ElementTree as ET
+          for required in ("app-ads.txt", "robots.txt", "index.html", "privacy-policy.html", "terms.html", ".nojekyll"):
               if not os.path.isfile(required):
                   print(f"ERROR: Missing required file: {required}", file=sys.stderr)
                   sys.exit(1)
@@ -45,7 +45,30 @@ jobs:
           if "pub-9786472984542330" not in app_ads:
               print("ERROR: app-ads.txt is missing AdMob publisher ID pub-9786472984542330.", file=sys.stderr)
               sys.exit(1)
-          print("Validated Firebase JSON, sitemap.xml, strings.xml, and app-ads.txt.")
+          for root_dir, _, files in os.walk("app/src/main"):
+              for fn in files:
+                  if fn.endswith((".kt", ".java", ".xml")):
+                      fp = os.path.join(root_dir, fn)
+                      txt = open(fp, encoding="utf-8", errors="ignore").read()
+                      for forbidden in ("3940256099942544", "ConsentDebugSettings", "addTestDeviceHashedId", "setTestDeviceIds"):
+                          if forbidden in txt:
+                              print(f"ERROR: Forbidden test AdMob config ({forbidden}) detected in {fp}", file=sys.stderr)
+                              sys.exit(1)
+          strings = {
+              e.attrib.get("name"): (e.text or "").strip()
+              for e in ET.parse("app/src/main/res/values/strings.xml").getroot().findall("string")
+          }
+          for key, val in {
+              "admob_app_id": "ca-app-pub-9786472984542330~4017093946",
+              "admob_interstitial_primary_unit_id": "ca-app-pub-9786472984542330/7764767269",
+              "admob_interstitial_secondary_unit_id": "ca-app-pub-9786472984542330/2624296233",
+              "admob_rewarded_unit_id": "ca-app-pub-9786472984542330/7930474134",
+              "admob_banner_unit_id": "ca-app-pub-9786472984542330/7035475658",
+          }.items():
+              if strings.get(key) != val:
+                  print(f"ERROR: Live AdMob ID mismatch for {key}", file=sys.stderr)
+                  sys.exit(1)
+          print("Validated Firebase JSON, sitemap.xml, strings.xml, policy pages, and live AdMob config.")
           PY
 
       - name: Install Firebase CLI and rules test dependencies

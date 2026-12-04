@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="firestore_database_id" translatable="false">ai-studio-android-sogochat-d6957863-dbb1-4924-8f85-bce544f69089</string>
+    <string name="recaptcha_site_key" translatable="false">6LfdrT0uAAAAAON_6i3QflLj5VYOic7Y-QmffMI6</string>
 </resources>

@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
@@ -93,23 +92,19 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.dating.DatingDeckCandidate
 import com.example.data.dating.DatingDeckFilter
-import com.example.data.dating.ProximityTier
 import com.example.data.model.UserProfile
 import com.example.ui.common.CountryFlagHelper
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyDark
-import com.example.ui.theme.BurgundyLight
 import com.example.ui.theme.BurgundyPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldLight
+import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.MatteBlackBackground
-import com.example.ui.theme.MatteBlackCard
 import com.example.ui.theme.MatteBlackSurface
 import com.example.ui.theme.MatteBlackSurfaceVariant
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.OutlineGold
 import com.example.ui.theme.OutlineSubtle
-import com.example.ui.theme.TextDim
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextWhite
 import kotlinx.coroutines.launch
@@ -117,7 +112,6 @@ import kotlin.math.roundToInt
 
 enum class DiscoverSubMode(val label: String, val tag: String) {
     SWIPE("Swipe", "discover_mode_swipe"),
-    HOME("Home", "discover_mode_home"),
     MEMBERS("Members", "discover_mode_members"),
     ACTIVITIES("Activities", "discover_mode_activities")
 }
@@ -177,8 +171,16 @@ fun DiscoverSwipeTab(
     onRefreshFeed: () -> Unit,
     onBoostProfile: () -> Unit,
     onWatchRewardedAd: () -> Unit,
+    onSetLanguageFilter: (String) -> Unit = {},
+    onSetDiscoveryMode: (String) -> Unit = {},
+    onSelectActivitySortMode: (String) -> Unit = {},
+    onSelectGroup: (String?) -> Unit = {},
+    onToggleGroupMembership: (String) -> Unit = {},
+    onOpenCreateGroup: () -> Unit = {},
+    onReplyToComment: (String, String, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalSogoPalette.current
     var showFilterSheet by remember { mutableStateOf(false) }
 
     if (showFilterSheet) {
@@ -205,11 +207,11 @@ fun DiscoverSwipeTab(
             .fillMaxSize()
             .testTag("discover_tab_root")
     ) {
-        // Top Segmented Bar: Swipe | Home | Members | Activities | + Post
+        // Top Segmented Bar: Swipe | Members | Activities | + Post
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MatteBlackSurface)
+                .background(palette.surface)
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -221,13 +223,6 @@ fun DiscoverSwipeTab(
                 selected = activeMode == DiscoverSubMode.SWIPE,
                 testTag = DiscoverSubMode.SWIPE.tag,
                 onClick = { onSelectMode(DiscoverSubMode.SWIPE) }
-            )
-            DiscoverModePill(
-                label = DiscoverSubMode.HOME.label,
-                icon = Icons.Default.Home,
-                selected = activeMode == DiscoverSubMode.HOME,
-                testTag = DiscoverSubMode.HOME.tag,
-                onClick = { onSelectMode(DiscoverSubMode.HOME) }
             )
             DiscoverModePill(
                 label = DiscoverSubMode.MEMBERS.label,
@@ -247,8 +242,8 @@ fun DiscoverSwipeTab(
             // Preserved "+ Post" creation trigger
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = BurgundyPrimary,
-                border = BorderStroke(1.dp, GoldLight.copy(alpha = 0.7f)),
+                color = palette.burgundy,
+                border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(18.dp))
@@ -275,7 +270,7 @@ fun DiscoverSwipeTab(
                 }
             }
         }
-        HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.55f))
+        HorizontalDivider(color = palette.outline.copy(alpha = 0.55f))
 
         when (activeMode) {
             DiscoverSubMode.SWIPE -> {
@@ -290,34 +285,6 @@ fun DiscoverSwipeTab(
                     onSwipePass = onSwipePass,
                     onOpenProfile = onSelectMember,
                     onChatNow = onSelectMember,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            DiscoverSubMode.HOME -> {
-                HomeTabContent(
-                    uiState = uiState,
-                    onEditProfile = onEditProfile,
-                    onOpenMembersTab = { onSelectMode(DiscoverSubMode.MEMBERS) },
-                    onOpenActivitiesTab = { onSelectMode(DiscoverSubMode.ACTIVITIES) },
-                    onOpenProfileTab = onOpenProfileTab,
-                    onOpenConversationsInbox = onOpenChatTab,
-                    onUpdateSearchQuery = onUpdateSearchQuery,
-                    onToggleOnlineOnly = onToggleOnlineOnly,
-                    onToggleOfflineOnly = onToggleOfflineOnly,
-                    onToggleFriendsOnly = onToggleFriendsOnly,
-                    onSelectMember = onSelectMember,
-                    onVideoCallMember = onVideoCallMember,
-                    onSayHiMember = onSayHiMember,
-                    onFriendAction = onFriendAction,
-                    onAcceptFriendRequest = onAcceptFriendRequest,
-                    onDeclineFriendRequest = onDeclineFriendRequest,
-                    onReactActivity = onReactActivity,
-                    onOpenSafetyGuidelines = onOpenSafetyGuidelines,
-                    rewardCredits = rewardCredits,
-                    onRefreshFeed = onRefreshFeed,
-                    onBoostProfile = onBoostProfile,
-                    onWatchRewardedAd = onWatchRewardedAd,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -348,6 +315,8 @@ fun DiscoverSwipeTab(
                     onSayHi = onSayHiMember,
                     onBlockMember = onBlockMember,
                     onRefreshFeed = onRefreshFeed,
+                    onSetLanguageFilter = onSetLanguageFilter,
+                    onSetDiscoveryMode = onSetDiscoveryMode,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -379,6 +348,15 @@ fun DiscoverSwipeTab(
                     onReportPost = onReportPost,
                     onChatMember = onSelectMember,
                     onVideoCallMember = onVideoCallMember,
+                    activitySortMode = uiState.activitySortMode,
+                    onSelectSortMode = onSelectActivitySortMode,
+                    communityGroups = uiState.communityGroups,
+                    myGroupIds = uiState.myGroupIds,
+                    selectedGroupId = uiState.selectedGroupId,
+                    onSelectGroup = onSelectGroup,
+                    onToggleGroupMembership = onToggleGroupMembership,
+                    onOpenCreateGroup = onOpenCreateGroup,
+                    onReplyToComment = onReplyToComment,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -394,10 +372,12 @@ private fun DiscoverModePill(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val selectedTextColor = if (palette.isDark) palette.goldSoft else Color.White
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) BurgundyDark else MatteBlackSurfaceVariant,
-        border = BorderStroke(1.dp, if (selected) GoldAccent else OutlineSubtle),
+        color = if (selected) palette.burgundy else palette.surfaceVariant,
+        border = BorderStroke(1.dp, if (selected) palette.gold else palette.outline),
         modifier = Modifier
             .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(18.dp))
@@ -411,13 +391,13 @@ private fun DiscoverModePill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) GoldLight else TextMuted,
+                tint = if (selected) selectedTextColor else palette.textMuted,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                color = if (selected) GoldLight else TextWhite,
+                color = if (selected) selectedTextColor else palette.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )
@@ -452,6 +432,8 @@ private fun SwipeDeckContent(
         count
     }
 
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -471,29 +453,29 @@ private fun SwipeDeckContent(
             Column {
                 Text(
                     text = "Global Discover",
-                    color = GoldLight,
+                    color = accentHeader,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
                     text = if (deck.isEmpty()) "No cards remaining right now" else "${deck.size} member${if (deck.size == 1) "" else "s"} ready to connect",
-                    color = TextMuted,
+                    color = palette.textMuted,
                     fontSize = 12.sp
                 )
             }
             OutlinedButton(
                 onClick = onOpenFilters,
-                border = BorderStroke(1.dp, if (activeFilterCount > 0) GoldLight else OutlineGold),
+                border = BorderStroke(1.dp, if (activeFilterCount > 0) accentHeader else palette.gold.copy(alpha = 0.6f)),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("discover_filters_button")
             ) {
-                Icon(imageVector = Icons.Default.Tune, contentDescription = "Dating Filters", tint = GoldLight, modifier = Modifier.size(16.dp))
+                Icon(imageVector = Icons.Default.Tune, contentDescription = "Dating Filters", tint = accentHeader, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = if (activeFilterCount > 0) "Filters ($activeFilterCount)" else "Filters",
-                    color = GoldLight,
+                    color = accentHeader,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -512,8 +494,8 @@ private fun SwipeDeckContent(
             ) {
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
-                    border = BorderStroke(1.dp, OutlineGold),
+                    colors = CardDefaults.cardColors(containerColor = palette.card),
+                    border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -524,12 +506,12 @@ private fun SwipeDeckContent(
                         Icon(
                             imageVector = Icons.Default.Explore,
                             contentDescription = null,
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
                             text = "You've Seen Everyone Nearby",
-                            color = TextWhite,
+                            color = palette.textPrimary,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
@@ -540,7 +522,7 @@ private fun SwipeDeckContent(
                             } else {
                                 "Refresh members or browse the Members Directory and Activities feed while new singles come online."
                             },
-                            color = TextMuted,
+                            color = palette.textMuted,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
@@ -548,15 +530,15 @@ private fun SwipeDeckContent(
                             if (activeFilterCount > 0) {
                                 OutlinedButton(
                                     onClick = onResetFilter,
-                                    border = BorderStroke(1.dp, GoldAccent),
+                                    border = BorderStroke(1.dp, palette.gold),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("Reset Filters", color = GoldLight, fontWeight = FontWeight.Bold)
+                                    Text("Reset Filters", color = accentHeader, fontWeight = FontWeight.Bold)
                                 }
                             }
                             Button(
                                 onClick = onRefreshFeed,
-                                colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy),
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(imageVector = Icons.Default.Refresh, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
@@ -581,8 +563,8 @@ private fun SwipeDeckContent(
                 if (nextCandidate != null) {
                     Card(
                         shape = RoundedCornerShape(26.dp),
-                        colors = CardDefaults.cardColors(containerColor = MatteBlackSurface),
-                        border = BorderStroke(1.dp, OutlineSubtle),
+                        colors = CardDefaults.cardColors(containerColor = palette.surface),
+                        border = BorderStroke(1.dp, palette.outline),
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -608,14 +590,14 @@ private fun SwipeDeckContent(
 
                     Card(
                         shape = RoundedCornerShape(26.dp),
-                        colors = CardDefaults.cardColors(containerColor = MatteBlackCard),
+                        colors = CardDefaults.cardColors(containerColor = palette.card),
                         border = BorderStroke(
                             1.5.dp,
                             when {
                                 swipeProgress > 0.25f -> OnlineGreen
                                 swipeProgress < -0.25f -> AlertRed
                                 superLikeProgress > 0.35f -> GoldLight
-                                else -> OutlineGold
+                                else -> palette.gold.copy(alpha = 0.65f)
                             }
                         ),
                         modifier = Modifier
@@ -687,7 +669,7 @@ private fun SwipeDeckContent(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MatteBlackCard,
+                    color = palette.card,
                     border = BorderStroke(1.5.dp, AlertRed.copy(alpha = 0.8f)),
                     modifier = Modifier
                         .size(58.dp)
@@ -707,8 +689,8 @@ private fun SwipeDeckContent(
 
                 Surface(
                     shape = CircleShape,
-                    color = MatteBlackCard,
-                    border = BorderStroke(1.5.dp, GoldLight),
+                    color = palette.card,
+                    border = BorderStroke(1.5.dp, palette.gold),
                     modifier = Modifier
                         .size(52.dp)
                         .clip(CircleShape)
@@ -719,7 +701,7 @@ private fun SwipeDeckContent(
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = "Super Like",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -727,7 +709,7 @@ private fun SwipeDeckContent(
 
                 Surface(
                     shape = CircleShape,
-                    color = BurgundyPrimary,
+                    color = palette.burgundy,
                     border = BorderStroke(1.5.dp, OnlineGreen),
                     modifier = Modifier
                         .size(62.dp)
@@ -747,8 +729,8 @@ private fun SwipeDeckContent(
 
                 Surface(
                     shape = CircleShape,
-                    color = MatteBlackCard,
-                    border = BorderStroke(1.5.dp, GoldAccent),
+                    color = palette.card,
+                    border = BorderStroke(1.5.dp, palette.gold),
                     modifier = Modifier
                         .size(52.dp)
                         .clip(CircleShape)
@@ -759,7 +741,7 @@ private fun SwipeDeckContent(
                         Icon(
                             imageVector = Icons.Default.Chat,
                             contentDescription = "Chat Now",
-                            tint = GoldLight,
+                            tint = accentHeader,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1060,6 +1042,8 @@ private fun DiscoverFilterBottomSheet(
     onApply: (DatingDeckFilter) -> Unit,
     onReset: () -> Unit
 ) {
+    val palette = LocalSogoPalette.current
+    val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var gender by remember(currentFilter) { mutableStateOf(currentFilter.gender) }
     var country by remember(currentFilter) { mutableStateOf(currentFilter.country) }
@@ -1073,8 +1057,8 @@ private fun DiscoverFilterBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MatteBlackSurface,
-        contentColor = TextWhite
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -1089,32 +1073,32 @@ private fun DiscoverFilterBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Discover Filters", color = GoldLight, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Discover Filters", color = accentHeader, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                 TextButton(onClick = onReset) {
-                    Text("Reset All", color = GoldAccent, fontWeight = FontWeight.Bold)
+                    Text("Reset All", color = accentHeader, fontWeight = FontWeight.Bold)
                 }
             }
 
-            Text("Gender", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Gender", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("ALL", "Female", "Male", "Non-Binary").forEach { item ->
                     FilterChip(
                         selected = gender == item,
                         onClick = { gender = item },
                         label = { Text(item) },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight)
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.burgundy, selectedLabelColor = GoldLight)
                     )
                 }
             }
 
-            Text("Region / Country", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Region / Country", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("ALL", "Philippines", "Overseas").forEach { item ->
                     FilterChip(
                         selected = country == item,
                         onClick = { country = item },
                         label = { Text(item) },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight)
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.burgundy, selectedLabelColor = GoldLight)
                     )
                 }
             }
@@ -1123,29 +1107,29 @@ private fun DiscoverFilterBottomSheet(
                 OutlinedTextField(
                     value = minAgeText,
                     onValueChange = { minAgeText = it.filter(Char::isDigit).take(3) },
-                    label = { Text("Min Age (18+)", color = TextMuted, fontSize = 11.sp) },
+                    label = { Text("Min Age (18+)", color = palette.textMuted, fontSize = 11.sp) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextWhite, unfocusedTextColor = TextWhite, focusedBorderColor = GoldAccent, unfocusedBorderColor = OutlineSubtle)
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = palette.gold, unfocusedBorderColor = palette.outline)
                 )
                 OutlinedTextField(
                     value = maxAgeText,
                     onValueChange = { maxAgeText = it.filter(Char::isDigit).take(3) },
-                    label = { Text("Max Age", color = TextMuted, fontSize = 11.sp) },
+                    label = { Text("Max Age", color = palette.textMuted, fontSize = 11.sp) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextWhite, unfocusedTextColor = TextWhite, focusedBorderColor = GoldAccent, unfocusedBorderColor = OutlineSubtle)
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = palette.gold, unfocusedBorderColor = palette.outline)
                 )
             }
 
-            Text("Relationship Goal", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Relationship Goal", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("ALL", "Serious", "Dating", "Friendship", "Chat").forEach { item ->
                     FilterChip(
                         selected = goal == item,
                         onClick = { goal = item },
                         label = { Text(item) },
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BurgundyPrimary, selectedLabelColor = GoldLight)
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.burgundy, selectedLabelColor = GoldLight)
                     )
                 }
             }
@@ -1176,7 +1160,7 @@ private fun DiscoverFilterBottomSheet(
                     .heightIn(min = 50.dp)
                     .testTag("apply_discover_filters_button"),
                 shape = RoundedCornerShape(22.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy)
             ) {
                 Text("Apply Filters", color = GoldLight, fontWeight = FontWeight.Bold)
             }
@@ -1190,16 +1174,17 @@ private fun FilterToggleLine(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = LocalSogoPalette.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, color = TextWhite, fontSize = 13.sp)
+        Text(text = label, color = palette.textPrimary, fontSize = 13.sp)
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = GoldLight, checkedTrackColor = BurgundyPrimary)
+            colors = SwitchDefaults.colors(checkedThumbColor = GoldLight, checkedTrackColor = palette.burgundy)
         )
     }
 }

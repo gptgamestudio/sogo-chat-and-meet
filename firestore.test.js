@@ -2510,4 +2510,233 @@ test("Audit T-C & T-E & T-F: Activity counter inflation, unbacked notifications,
   await assertSucceeds(bobDb.collection("call_sessions").doc(callId).delete());
 });
 
+test("Global Social Platform: Extended profile fields, message requests, quoted replies, stories, community groups, comment replies, and NEW_FOLLOWER notifications", async () => {
+  const aliceDb = googleContext(ALICE_UID).firestore();
+  const bobDb = googleContext(BOB_UID).firestore();
+  const charlieDb = googleContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 1000);
+  const future24h = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+  // 1. Extended UserProfile fields (languages, preferredLanguage, activityStatus, privacy controls)
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set({
+    userId: ALICE_UID,
+    displayName: "Alice Global",
+    age: 26,
+    gender: "Female",
+    country: "Philippines",
+    languages: ["English", "Filipino"],
+    preferredLanguage: "fil",
+    activityStatus: "Coffee & language exchange",
+    profilePrivacy: "PUBLIC",
+    storyPrivacy: "FRIENDS",
+    messageRequestMode: "FRIENDS_AND_MATCHES_DIRECT",
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set({
+    userId: BOB_UID,
+    displayName: "Bob",
+    age: 28,
+    gender: "Male",
+    country: "Japan",
+    languages: ["Japanese", "English"],
+    preferredLanguage: "ja",
+    profilePrivacy: "PUBLIC",
+    storyPrivacy: "PUBLIC",
+    messageRequestMode: "FRIENDS_AND_MATCHES_DIRECT",
+    createdAt: past,
+    updatedAt: past,
+  }));
+  // Client still cannot write legacy verification field
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    isVerifiedMember: true,
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // 2. Follow & NEW_FOLLOWER notification (forged without follow doc fails; backed succeeds)
+  await assertFails(bobDb.collection("notifications").doc("n_follow_forged").set({
+    notificationId: "n_follow_forged",
+    userId: ALICE_UID,
+    senderId: BOB_UID,
+    title: "New Follower",
+    body: "Bob followed you",
+    type: "NEW_FOLLOWER",
+    data: BOB_UID,
+    isRead: false,
+    createdAt: past,
+  }));
+  await assertSucceeds(bobDb.collection("user_follows").doc(`follow_${BOB_UID}_${ALICE_UID}`).set({
+    followId: `follow_${BOB_UID}_${ALICE_UID}`,
+    followerId: BOB_UID,
+    followingId: ALICE_UID,
+    createdAt: past,
+  }));
+  await assertSucceeds(bobDb.collection("notifications").doc("n_follow_ok").set({
+    notificationId: "n_follow_ok",
+    userId: ALICE_UID,
+    senderId: BOB_UID,
+    title: "New Follower",
+    body: "Bob started following you",
+    type: "NEW_FOLLOWER",
+    data: BOB_UID,
+    isRead: false,
+    createdAt: past,
+  }));
+
+  // 3. Conversation Message Requests + Quoted Replies
+  const convId = `conv_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(aliceDb.collection("conversations").doc(convId).set({
+    conversationId: convId,
+    participantUids: [ALICE_UID, BOB_UID],
+    requestStatus: "PENDING",
+    requestedByUid: ALICE_UID,
+    unreadCountByUid: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    typingByUid: {},
+    createdAt: past,
+    updatedAt: past,
+  }));
+  // Sender cannot self-accept their own message request
+  await assertFails(aliceDb.collection("conversations").doc(convId).update({
+    requestStatus: "ACCEPTED",
+    requestAcceptedByUid: ALICE_UID,
+    updatedAt: new Date(Date.now() - 400),
+  }));
+  // Recipient Bob accepts the message request
+  await assertSucceeds(bobDb.collection("conversations").doc(convId).update({
+    requestStatus: "ACCEPTED",
+    requestAcceptedByUid: BOB_UID,
+    updatedAt: new Date(Date.now() - 300),
+  }));
+  // Quoted reply message
+  await assertSucceeds(bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_q1").set({
+    messageId: "msg_q1",
+    conversationId: convId,
+    senderId: BOB_UID,
+    receiverId: ALICE_UID,
+    participantUids: [ALICE_UID, BOB_UID],
+    content: "Welcome to Tokyo!",
+    type: "TEXT",
+    replyToMessageId: "msg_0",
+    replyToSenderName: "Alice Global",
+    replyToContent: "Konnichiwa!",
+    isRead: false,
+    reactions: {},
+    isDeleted: false,
+    createdAt: past,
+  }));
+
+  // 4. 24h Stories (PUBLIC / FRIENDS / ONLY_ME)
+  await assertSucceeds(aliceDb.collection("stories").doc("st_pub_1").set({
+    storyId: "st_pub_1",
+    authorId: ALICE_UID,
+    authorName: "Alice Global",
+    text: "Sunset in Manila Bay!",
+    backgroundHex: "#9E1B32",
+    privacy: "PUBLIC",
+    viewerIds: [],
+    reactions: {},
+    createdAt: past,
+    expiresAt: future24h,
+  }));
+  await assertSucceeds(aliceDb.collection("stories").doc("st_priv_1").set({
+    storyId: "st_priv_1",
+    authorId: ALICE_UID,
+    authorName: "Alice Global",
+    text: "Private draft",
+    backgroundHex: "#1D1B22",
+    privacy: "ONLY_ME",
+    viewerIds: [],
+    reactions: {},
+    createdAt: past,
+    expiresAt: future24h,
+  }));
+  // Bob cannot get or update Alice's ONLY_ME story
+  await assertFails(bobDb.collection("stories").doc("st_priv_1").get());
+  await assertFails(bobDb.collection("stories").doc("st_priv_1").update({
+    viewerIds: [BOB_UID],
+  }));
+  // Bob can view + react to Alice's PUBLIC story
+  await assertSucceeds(bobDb.collection("stories").doc("st_pub_1").update({
+    viewerIds: [BOB_UID],
+    reactions: { [BOB_UID]: "🔥" },
+  }));
+  // Charlie cannot query ONLY_ME stories
+  await assertFails(charlieDb.collection("stories").where("privacy", "==", "ONLY_ME").get());
+  await assertSucceeds(bobDb.collection("stories").where("privacy", "in", ["PUBLIC", "FRIENDS"]).get());
+
+  // 5. Community Groups, Memberships, Group Posts & Nested Comment Replies
+  const groupId = "grp_lang_1";
+  const cgmBatch = aliceDb.batch();
+  cgmBatch.set(aliceDb.collection("community_groups").doc(groupId), {
+    groupId,
+    name: "Manila to Tokyo Friends",
+    description: "Cultural exchange, food spots, and language practice.",
+    category: "Language Exchange",
+    language: "English & Japanese",
+    countryScope: "Global",
+    coverEmoji: "🌏",
+    creatorId: ALICE_UID,
+    creatorName: "Alice Global",
+    memberCount: 1,
+    createdAt: past,
+    updatedAt: past,
+  });
+  cgmBatch.set(aliceDb.collection("community_group_members").doc(`cgm_${groupId}_${ALICE_UID}`), {
+    membershipId: `cgm_${groupId}_${ALICE_UID}`,
+    groupId,
+    userId: ALICE_UID,
+    role: "CREATOR",
+    joinedAt: past,
+  });
+  await assertSucceeds(cgmBatch.commit());
+
+  // Bob joins group atomically (+1 memberCount)
+  const joinBatch = bobDb.batch();
+  joinBatch.set(bobDb.collection("community_group_members").doc(`cgm_${groupId}_${BOB_UID}`), {
+    membershipId: `cgm_${groupId}_${BOB_UID}`,
+    groupId,
+    userId: BOB_UID,
+    role: "MEMBER",
+    joinedAt: past,
+  });
+  joinBatch.update(bobDb.collection("community_groups").doc(groupId), {
+    memberCount: 2,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(joinBatch.commit());
+
+  // Post linked to existing group + nested comment reply
+  await assertSucceeds(aliceDb.collection("activities").doc("act_grp_1").set({
+    postId: "act_grp_1",
+    userId: ALICE_UID,
+    authorId: ALICE_UID,
+    username: "Alice Global",
+    authorName: "Alice Global",
+    activityType: "Language Exchange",
+    content: "Anyone practicing Tagalog today?",
+    likes: [],
+    commentIds: [],
+    reactionCounts: {},
+    totalReactions: 0,
+    commentCount: 0,
+    shareCount: 0,
+    groupId,
+    groupName: "Manila to Tokyo Friends",
+    timestamp: past,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(bobDb.collection("activities").doc("act_grp_1").collection("comments").doc("c_reply_1").set({
+    commentId: "c_reply_1",
+    postId: "act_grp_1",
+    authorId: BOB_UID,
+    authorName: "Bob",
+    content: "Yes! Kumusta!",
+    parentCommentId: "c_root_1",
+    replyToAuthorName: "Alice Global",
+    createdAt: past,
+  }));
+});
+
+
 
