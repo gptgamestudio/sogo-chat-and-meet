@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -83,6 +84,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.BuildConfig
 import com.example.R
+import com.example.call.CallRingtoneConfig
+import com.example.call.CallRingtoneSettingsDialog
 import com.example.data.dating.CallPermissionMode
 import com.example.data.dating.ProfileCompletionCalculator
 import com.example.data.model.NotificationPreferences
@@ -164,10 +167,13 @@ fun OwnProfileTab(
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
     onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
     onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {},
     onUpdateLanguageAndPrivacySettings: (
         languages: List<String>,
         preferredLanguage: String,
@@ -192,6 +198,19 @@ fun OwnProfileTab(
         onAddGalleryPhoto(dataUri)
     }
     var showMessageAppearanceDialog by remember { mutableStateOf(false) }
+    var showCallRingtoneDialog by remember { mutableStateOf(false) }
+
+    if (showCallRingtoneDialog) {
+        CallRingtoneSettingsDialog(
+            currentConfig = callRingtoneConfig,
+            onDismiss = { showCallRingtoneDialog = false },
+            onResetDefault = onResetCallRingtoneConfig,
+            onSave = { updated ->
+                onSaveCallRingtoneConfig(updated)
+                showCallRingtoneDialog = false
+            }
+        )
+    }
 
     if (showMessageAppearanceDialog) {
         MessageAppearanceDialog(
@@ -1005,6 +1024,37 @@ fun OwnProfileTab(
                         colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary)
                     ) {
                         Text("Save Call Privacy", color = GoldLight, fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showCallRingtoneDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_call_ringtone_settings_button"),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, OutlineGold)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = accentHeader,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val activeRingtoneSummary = if (!callRingtoneConfig.ringtoneEnabled) {
+                            "Ringtone Off"
+                        } else if (callRingtoneConfig.useSeparateCallTypeRingtones) {
+                            "Voice & Video Custom Tones"
+                        } else {
+                            callRingtoneConfig.defaultPreset.label
+                        }
+                        Text(
+                            text = "Call Ringtones & Sound ($activeRingtoneSummary)",
+                            color = accentHeader,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
 
                     HorizontalDivider(color = palette.outline.copy(alpha = 0.4f))

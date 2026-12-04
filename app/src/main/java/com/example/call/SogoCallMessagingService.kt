@@ -1,6 +1,7 @@
 package com.example.call
 
 import android.util.Log
+import com.example.data.model.CallSession
 import com.example.data.repository.SogoRepository
 import com.example.ui.auth.isGoogleAuthenticatedUser
 import com.google.firebase.Firebase
@@ -11,8 +12,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 class SogoCallMessagingService : FirebaseMessagingService() {
 
@@ -65,6 +69,7 @@ class SogoCallMessagingService : FirebaseMessagingService() {
             }
 
             is IncomingCallValidationResult.CancelCall -> {
+                CallRingtonePlayer.shared(applicationContext).stopIfCallMatches(result.payload.callId)
                 IncomingCallNotificationHelper.cancelCallNotification(
                     context = applicationContext,
                     callId = result.payload.callId
@@ -73,19 +78,24 @@ class SogoCallMessagingService : FirebaseMessagingService() {
 
             is IncomingCallValidationResult.ValidIncoming -> {
                 val payload = result.payload
-                serviceScope.launch {
-                    val isVerifiedActive = verifyIncomingCallSession(
-                        callId = payload.callId,
-                        expectedCallerId = payload.callerId,
-                        expectedRecipientId = payload.recipientId,
-                        sentAtMillis = payload.sentAtMillis
-                    )
+                // Keep Firebase wakelock active briefly while verifying call session & showing alert
+                runBlocking(Dispatchers.IO) {
+                    val isVerifiedActive = withTimeoutOrNull(VERIFY_TIMEOUT_MS) {
+                        verifyIncomingCallSession(
+                            callId = payload.callId,
+                            expectedCallerId = payload.callerId,
+                            expectedRecipientId = payload.recipientId,
+                            sentAtMillis = payload.sentAtMillis
+                        )
+                    } ?: false
+
                     if (!isVerifiedActive) {
+                        CallRingtonePlayer.shared(applicationContext).stopIfCallMatches(payload.callId)
                         IncomingCallNotificationHelper.cancelCallNotification(
                             context = applicationContext,
                             callId = payload.callId
                         )
-                        return@launch
+                        return@runBlocking
                     }
                     IncomingCallNotificationHelper.showIncomingCallNotification(
                         context = applicationContext,
@@ -108,28 +118,22 @@ class SogoCallMessagingService : FirebaseMessagingService() {
                 auth = Firebase.auth
             )
             val blocked = runCatching { repository.observeBlockedUserIds().firstOrNull() }.getOrNull().orEmpty()
-            if (blocked.contains(expectedCallerId)) {
-                return false
+            var session = repository.fetchCallSessionById(callId)
+            if (session == null) {
+                // Retry once briefly if Firestore replica/cache is propagating right after creation
+                delay(SESSION_PROPAGATION_RETRY_MS)
+                session = repository.fetchCallSessionById(callId)
             }
-
-            val session = repository.fetchCallSessionById(callId)
-                ?: return true // Session may still be propagating to cache; client checks again on tap
-
-            if (session.callerId != expectedCallerId || session.calleeId != expectedRecipientId) {
-                return false
-            }
-            if (session.status != "RINGING") {
-                return false
-            }
-            val createdMs = session.createdAt?.toDate()?.time ?: sentAtMillis
-            if (createdMs != null &&
-                System.currentTimeMillis() - createdMs > IncomingCallNotificationHelper.MAX_CALL_PUSH_AGE_MS
-            ) {
-                return false
-            }
-            true
-        } catch (_: Exception) {
-            true
+            validateIncomingCallSession(
+                session = session,
+                expectedCallerId = expectedCallerId,
+                expectedRecipientId = expectedRecipientId,
+                blockedUserIds = blocked,
+                sentAtMillis = sentAtMillis
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Incoming call session verification failed (${e::class.java.simpleName})")
+            false
         }
     }
 
@@ -140,5 +144,31 @@ class SogoCallMessagingService : FirebaseMessagingService() {
 
     companion object {
         private const val TAG = "SogoCallFcmService"
+        private const val VERIFY_TIMEOUT_MS = 4_500L
+        private const val SESSION_PROPAGATION_RETRY_MS = 350L
+
+        internal fun validateIncomingCallSession(
+            session: CallSession?,
+            expectedCallerId: String,
+            expectedRecipientId: String,
+            blockedUserIds: Set<String>,
+            sentAtMillis: Long?,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (session == null) return false
+            if (blockedUserIds.contains(expectedCallerId)) return false
+            if (session.callerId != expectedCallerId || session.calleeId != expectedRecipientId) {
+                return false
+            }
+            if (session.status != "RINGING") return false
+            if (session.offerSdp.isBlank()) return false
+            val createdMs = session.createdAt?.toDate()?.time ?: sentAtMillis
+            if (createdMs != null &&
+                nowMillis - createdMs > IncomingCallNotificationHelper.MAX_CALL_PUSH_AGE_MS
+            ) {
+                return false
+            }
+            return true
+        }
     }
 }

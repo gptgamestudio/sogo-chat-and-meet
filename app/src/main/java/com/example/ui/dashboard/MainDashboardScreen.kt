@@ -100,6 +100,7 @@ import com.example.data.model.StoryRecord
 import com.example.data.model.UserProfile
 import com.example.ui.auth.requestGoogleIdToken
 import com.example.ui.auth.signOut
+import com.example.call.CallRingtoneConfig
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.common.PresenceDot
 import com.example.ui.chat.MessageAppearanceConfig
@@ -154,10 +155,13 @@ fun MainDashboardScreen(
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
     onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
-    onResetMessageAppearance: () -> Unit = {}
+    onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val palette = LocalSogoPalette.current
@@ -1625,10 +1629,13 @@ fun MainDashboardScreen(
                             themeMode = themeMode,
                             uiLanguageCode = uiLanguageCode,
                             messageAppearance = messageAppearance,
+                            callRingtoneConfig = callRingtoneConfig,
                             onChangeThemeMode = onChangeThemeMode,
                             onChangeUiLanguage = onChangeUiLanguage,
                             onSaveMessageAppearance = onSaveMessageAppearance,
                             onResetMessageAppearance = onResetMessageAppearance,
+                            onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                            onResetCallRingtoneConfig = onResetCallRingtoneConfig,
                             onUpdateLanguageAndPrivacySettings = { langs, prefLang, status, profPriv, storyPriv, msgReqMode ->
                                 viewModel.updateLanguageAndPrivacySettings(
                                     languages = langs,

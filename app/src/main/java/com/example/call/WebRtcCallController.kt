@@ -99,7 +99,8 @@ class CallViewModel(
     private val connectingTimeoutMs: Long = CONNECTING_TIMEOUT_MS,
     private val iceReconnectTimeoutMs: Long = ICE_RECONNECT_TIMEOUT_MS,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val callRateLimiter: CallRateLimiter = CallRateLimiter()
+    private val callRateLimiter: CallRateLimiter = CallRateLimiter(),
+    private val ringtonePlayer: CallRingtonePlayer = CallRingtonePlayer.shared(application)
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(application, SogoRepository(application))
@@ -284,6 +285,10 @@ class CallViewModel(
             },
             hasTurnConfigured = icePreview.hasConfiguredTurnRelay,
             iceStatusLabel = if (icePreview.hasConfiguredTurnRelay) "STUN + TURN Ready" else "STUN Ready"
+        )
+        ringtonePlayer.startIncomingCallRingtone(
+            callId = incoming.callId,
+            callType = incoming.callType
         )
         startIncomingRingTimeout(incoming.callId)
     }
@@ -500,6 +505,7 @@ class CallViewModel(
         if (_uiState.value.phase != CallPhase.RINGING_INCOMING) return
 
         val callId = session.callId
+        ringtonePlayer.stopIfCallMatches(callId)
         IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
         ringTimeoutJob?.cancel()
         ringTimeoutJob = null
@@ -524,6 +530,12 @@ class CallViewModel(
                 iceStatusLabel = if (iceConfig.hasConfiguredTurnRelay) "STUN + TURN Relay" else "STUN P2P"
             )
         }
+        OngoingCallService.tryStart(
+            context = getApplication(),
+            callId = callId,
+            peerName = session.callerName,
+            callType = session.callType
+        )
         startConnectingTimeout(callId)
 
         viewModelScope.launch {
@@ -577,6 +589,7 @@ class CallViewModel(
         val callId = _uiState.value.callSession?.callId ?: activeCallId ?: return
         val duration = _uiState.value.durationSeconds.toLong()
         dismissedCallIds.add(callId)
+        ringtonePlayer.stopIfCallMatches(callId)
         IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
         viewModelScope.launch(ioDispatcher) {
             runCatching {
@@ -595,6 +608,8 @@ class CallViewModel(
         val callId = activeCallId ?: _uiState.value.callSession?.callId
         val duration = _uiState.value.durationSeconds.toLong()
         val reason = if (duration > 0L) "COMPLETED" else "CANCELLED"
+        ringtonePlayer.stopAll()
+        OngoingCallService.stop(getApplication())
         if (callId != null) {
             dismissedCallIds.add(callId)
             IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
@@ -681,6 +696,7 @@ class CallViewModel(
             delay(incomingRingTimeoutMs)
             if (activeCallId == callId && _uiState.value.phase == CallPhase.RINGING_INCOMING) {
                 dismissedCallIds.add(callId)
+                ringtonePlayer.stopIfCallMatches(callId)
                 IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
                 teardownWebRtcAndShowEnded(
                     statusText = "Missed Call",
@@ -729,6 +745,12 @@ class CallViewModel(
                     )
                 }
                 startConnectingTimeout(session.callId)
+                OngoingCallService.tryStart(
+                    context = getApplication(),
+                    callId = session.callId,
+                    peerName = _uiState.value.peerName.ifBlank { session.calleeName },
+                    callType = _uiState.value.callType
+                )
                 val remoteAnswer = SessionDescription(SessionDescription.Type.ANSWER, answerText)
                 setRemoteSdp(pc, remoteAnswer)
                 isRemoteDescriptionSet = true
@@ -1211,6 +1233,8 @@ class CallViewModel(
         }
 
     private fun releaseWebRtcResources() {
+        ringtonePlayer.stopAll()
+        OngoingCallService.stop(getApplication())
         unregisterNetworkCallback()
 
         iceObserverJob?.cancel()

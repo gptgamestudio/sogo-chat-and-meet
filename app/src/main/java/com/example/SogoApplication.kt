@@ -16,10 +16,12 @@ import coil.fetch.Fetcher
 import coil.memory.MemoryCache
 import coil.request.Options
 import com.example.ads.AdMobManager
+import com.example.call.CallRingtonePlayer
 
 class SogoApplication : Application(), ImageLoaderFactory {
 
     val adMobManager: AdMobManager by lazy { AdMobManager(this) }
+    val callRingtonePlayer: CallRingtonePlayer by lazy { CallRingtonePlayer.shared(this) }
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
@@ -46,6 +48,7 @@ class SogoApplication : Application(), ImageLoaderFactory {
         // Initialize Google Mobile Ads SDK asynchronously on a background thread.
         // Firebase App Check is configured in MainActivity.onCreate(intent) before UI/ViewModels.
         adMobManager.initialize()
+        callRingtonePlayer.warmUpConfigAsync()
     }
 
     private class DataUriFetcherFactory : Fetcher.Factory<Uri> {

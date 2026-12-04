@@ -59,9 +59,13 @@ import com.example.ads.MovableBottomAdBanner
 import com.example.ads.findActivity
 import com.example.call.CallNotificationTapEvent
 import com.example.call.CallPhase
+import com.example.call.CallRingtoneConfig
+import com.example.call.CallRingtonePlayer
 import com.example.call.CallViewModel
+import com.example.call.IncomingCallAlertService
 import com.example.call.IncomingCallNotificationHelper
 import com.example.call.LiveCallOverlay
+import com.example.call.OngoingCallService
 import com.example.data.model.FriendStatus
 import com.example.data.model.UserProfile
 import com.example.data.preferences.AppPreferencesStore
@@ -111,7 +115,11 @@ class MainActivity : ComponentActivity() {
             val themeMode by prefsStore.themeMode.collectAsState(initial = ThemeMode.DARK)
             val uiLanguageCode by prefsStore.uiLanguageCode.collectAsState(initial = "en")
             val messageAppearance by prefsStore.messageAppearance.collectAsState(initial = MessageAppearanceConfig())
+            val callRingtoneConfig by prefsStore.callRingtoneConfig.collectAsState(initial = CallRingtoneConfig())
             val coroutineScope = rememberCoroutineScope()
+            LaunchedEffect(callRingtoneConfig) {
+                CallRingtonePlayer.shared(applicationContext).updateCachedConfig(callRingtoneConfig)
+            }
 
             SogoChatTheme(themeMode = themeMode) {
                 CompositionLocalProvider(LocalSogoStrings provides resolveSogoStrings(uiLanguageCode)) {
@@ -125,6 +133,7 @@ class MainActivity : ComponentActivity() {
                             themeMode = themeMode,
                             uiLanguageCode = uiLanguageCode,
                             messageAppearance = messageAppearance,
+                            callRingtoneConfig = callRingtoneConfig,
                             onChangeThemeMode = { mode ->
                                 coroutineScope.launch { prefsStore.setThemeMode(mode) }
                             },
@@ -136,6 +145,14 @@ class MainActivity : ComponentActivity() {
                             },
                             onResetMessageAppearance = {
                                 coroutineScope.launch { prefsStore.resetMessageAppearance() }
+                            },
+                            onSaveCallRingtoneConfig = { config ->
+                                CallRingtonePlayer.shared(applicationContext).updateCachedConfig(config)
+                                coroutineScope.launch { prefsStore.saveCallRingtoneConfig(config) }
+                            },
+                            onResetCallRingtoneConfig = {
+                                CallRingtonePlayer.shared(applicationContext).updateCachedConfig(CallRingtoneConfig())
+                                coroutineScope.launch { prefsStore.resetCallRingtoneConfig() }
                             }
                         )
                     }
@@ -164,10 +181,13 @@ fun AppContent(
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
     onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
-    onResetMessageAppearance: () -> Unit = {}
+    onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -228,10 +248,13 @@ fun AppContent(
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
                 messageAppearance = messageAppearance,
+                callRingtoneConfig = callRingtoneConfig,
                 onChangeThemeMode = onChangeThemeMode,
                 onChangeUiLanguage = onChangeUiLanguage,
                 onSaveMessageAppearance = onSaveMessageAppearance,
-                onResetMessageAppearance = onResetMessageAppearance
+                onResetMessageAppearance = onResetMessageAppearance,
+                onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                onResetCallRingtoneConfig = onResetCallRingtoneConfig
             )
         }
     )
@@ -316,10 +339,13 @@ fun PostLoginFlow(
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
     onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
-    onResetMessageAppearance: () -> Unit = {}
+    onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -490,11 +516,17 @@ fun PostLoginFlow(
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
                 messageAppearance = messageAppearance,
+                callRingtoneConfig = callRingtoneConfig,
                 onChangeThemeMode = onChangeThemeMode,
                 onChangeUiLanguage = onChangeUiLanguage,
                 onSaveMessageAppearance = onSaveMessageAppearance,
                 onResetMessageAppearance = onResetMessageAppearance,
+                onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                onResetCallRingtoneConfig = onResetCallRingtoneConfig,
                 onSignOut = {
+                    CallRingtonePlayer.shared(context).stopAll()
+                    IncomingCallAlertService.stop(context)
+                    OngoingCallService.stop(context)
                     dashboardViewModel.setPresence(false, force = true)
                     signOut(credentialManager, coroutineScope, onSignOut)
                 }
@@ -513,10 +545,13 @@ fun TwoDestinationNavigator(
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
+    callRingtoneConfig: CallRingtoneConfig = CallRingtoneConfig(),
     onChangeThemeMode: (ThemeMode) -> Unit = {},
     onChangeUiLanguage: (String) -> Unit = {},
     onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
     onResetMessageAppearance: () -> Unit = {},
+    onSaveCallRingtoneConfig: (CallRingtoneConfig) -> Unit = {},
+    onResetCallRingtoneConfig: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -819,10 +854,13 @@ fun TwoDestinationNavigator(
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
                 messageAppearance = messageAppearance,
+                callRingtoneConfig = callRingtoneConfig,
                 onChangeThemeMode = onChangeThemeMode,
                 onChangeUiLanguage = onChangeUiLanguage,
                 onSaveMessageAppearance = onSaveMessageAppearance,
-                onResetMessageAppearance = onResetMessageAppearance
+                onResetMessageAppearance = onResetMessageAppearance,
+                onSaveCallRingtoneConfig = onSaveCallRingtoneConfig,
+                onResetCallRingtoneConfig = onResetCallRingtoneConfig
             )
         } else {
             // SCREEN 2 — PERSONAL PROFILE AND PRIVATE CHAT
