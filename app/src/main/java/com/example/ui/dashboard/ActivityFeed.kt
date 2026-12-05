@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
@@ -78,6 +79,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +90,7 @@ import coil.request.ImageRequest
 import coil.size.Size
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.data.model.CommunityGroup
 import com.example.data.model.UserProfile
 import com.example.ui.common.AllEmojisPickerDialog
@@ -876,8 +879,21 @@ private fun ActivityCommentsBottomSheet(
     val palette = LocalSogoPalette.current
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var commentText by remember { mutableStateOf("") }
+    var commentText by remember { mutableStateOf(TextFieldValue("")) }
     var replyingTo by remember { mutableStateOf<ActivityComment?>(null) }
+    var showCommentEmojiPicker by remember { mutableStateOf(false) }
+
+    if (showCommentEmojiPicker) {
+        AllEmojisPickerDialog(
+            title = if (replyingTo != null) "Reply with Emoji" else "Comment with Emoji",
+            selectedEmoji = null,
+            dismissOnSelect = false,
+            onDismiss = { showCommentEmojiPicker = false },
+            onEmojiSelected = { emoji ->
+                commentText = SogoEmojiTextHelper.insertAtCursor(commentText, emoji, 500)
+            }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1054,9 +1070,21 @@ private fun ActivityCommentsBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = { showCommentEmojiPicker = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("activity_comment_emoji_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EmojiEmotions,
+                        contentDescription = "Add emoji to comment",
+                        tint = accentHeader
+                    )
+                }
                 OutlinedTextField(
                     value = commentText,
-                    onValueChange = { if (it.length <= 500) commentText = it },
+                    onValueChange = { commentText = SogoEmojiTextHelper.clampTextFieldValue(it, 500) },
                     placeholder = {
                         Text(
                             text = if (replyingTo != null) "Write a reply to ${replyingTo!!.authorName}..." else "Write a friendly comment...",
@@ -1082,20 +1110,20 @@ private fun ActivityCommentsBottomSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = CircleShape,
-                    color = if (commentText.isNotBlank()) palette.burgundy else palette.surfaceVariant,
+                    color = if (commentText.text.isNotBlank()) palette.burgundy else palette.surfaceVariant,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = commentText.isNotBlank()) {
-                            val toSend = commentText
+                        .clickable(enabled = commentText.text.isNotBlank()) {
+                            val toSend = commentText.text
                             val parent = replyingTo
                             if (parent != null) {
                                 onReplyToComment(toSend, parent.commentId, parent.authorName) {
-                                    commentText = ""
+                                    commentText = TextFieldValue("")
                                     replyingTo = null
                                 }
                             } else {
-                                onAddComment(toSend) { commentText = "" }
+                                onAddComment(toSend) { commentText = TextFieldValue("") }
                             }
                         }
                         .testTag("activity_comment_submit_button")
@@ -1104,7 +1132,7 @@ private fun ActivityCommentsBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Send,
                             contentDescription = "Send Comment",
-                            tint = if (commentText.isNotBlank()) GoldLight else palette.textDim,
+                            tint = if (commentText.text.isNotBlank()) GoldLight else palette.textDim,
                             modifier = Modifier.size(18.dp)
                         )
                     }

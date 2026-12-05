@@ -57,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +67,7 @@ import com.example.data.model.ActivityPost
 import com.example.data.model.UserProfile
 import com.example.ui.common.AllEmojisPickerDialog
 import com.example.ui.common.SogoEmojiCatalog
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyDark
 import com.example.ui.theme.BurgundyPrimary
@@ -245,7 +247,7 @@ fun ActivityComposerCard(
     isPosting: Boolean,
     onPostActivity: (content: String, moodEmoji: String, activityTag: String, onCleared: () -> Unit) -> Unit
 ) {
-    var content by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf(TextFieldValue("")) }
     var selectedMood by remember { mutableStateOf(SogoEmojiCatalog.activityMoods.first()) }
     var showEmojiInsertDialog by remember { mutableStateOf(false) }
 
@@ -253,11 +255,10 @@ fun ActivityComposerCard(
         AllEmojisPickerDialog(
             title = "Insert Emoji into Activity",
             selectedEmoji = null,
+            dismissOnSelect = false,
             onDismiss = { showEmojiInsertDialog = false },
             onEmojiSelected = { emoji ->
-                if (content.length + emoji.length <= 500) {
-                    content += emoji
-                }
+                content = SogoEmojiTextHelper.insertAtCursor(content, emoji, 500)
             }
         )
     }
@@ -355,7 +356,7 @@ fun ActivityComposerCard(
 
             OutlinedTextField(
                 value = content,
-                onValueChange = { if (it.length <= 500) content = it },
+                onValueChange = { content = SogoEmojiTextHelper.clampTextFieldValue(it, 500) },
                 placeholder = {
                     Text(
                         text = "What are you up to today? (${selectedMood.first} ${selectedMood.second})...",
@@ -415,9 +416,7 @@ fun ActivityComposerCard(
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    if (content.length + quick.length <= 500) {
-                                        content += quick
-                                    }
+                                    content = SogoEmojiTextHelper.insertAtCursor(content, quick, 500)
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -430,10 +429,10 @@ fun ActivityComposerCard(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Button(
-                    enabled = content.isNotBlank() && !isPosting,
+                    enabled = content.text.isNotBlank() && !isPosting,
                     onClick = {
-                        onPostActivity(content, selectedMood.first, selectedMood.second) {
-                            content = ""
+                        onPostActivity(content.text, selectedMood.first, selectedMood.second) {
+                            content = TextFieldValue("")
                         }
                     },
                     modifier = Modifier

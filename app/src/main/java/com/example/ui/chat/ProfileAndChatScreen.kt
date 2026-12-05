@@ -120,7 +120,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -138,6 +140,7 @@ import com.example.data.model.UserProfile
 import com.example.ui.common.AllEmojisPickerDialog
 import com.example.ui.common.CountryFlagHelper
 import com.example.ui.common.MemberPresenceFormatter
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.common.SogoEmojiCatalog
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1610,14 +1613,54 @@ fun ProfileAndChatScreen(
                     }
                 }
 
+                var messageFieldState by remember(partner.userId) {
+                    mutableStateOf(
+                        TextFieldValue(
+                            text = uiState.inputText,
+                            selection = TextRange(uiState.inputText.length)
+                        )
+                    )
+                }
+                var showAllChatEmojisDialog by remember { mutableStateOf(false) }
+
+                LaunchedEffect(uiState.inputText) {
+                    if (uiState.inputText != messageFieldState.text) {
+                        val safeText = SogoEmojiTextHelper.safeTruncate(uiState.inputText, 2000)
+                        messageFieldState = TextFieldValue(
+                            text = safeText,
+                            selection = TextRange(safeText.length)
+                        )
+                    }
+                }
+
+                if (showAllChatEmojisDialog) {
+                    AllEmojisPickerDialog(
+                        title = "Insert Emoji",
+                        selectedEmoji = null,
+                        dismissOnSelect = false,
+                        onDismiss = { showAllChatEmojisDialog = false },
+                        onEmojiSelected = { emoji ->
+                            val updated = SogoEmojiTextHelper.insertAtCursor(messageFieldState, emoji, 2000)
+                            messageFieldState = updated
+                            viewModel.onInputTextChanged(updated.text)
+                        }
+                    )
+                }
+
                 // Chat Input Bar with Emoji Picker Toggle & Photo Attachment
                 ChatInputBar(
                     inputText = uiState.inputText,
+                    inputFieldValue = messageFieldState,
                     isEmojiDrawerOpen = showEmojiDrawer,
                     isSending = uiState.isSending,
                     onToggleEmojiDrawer = { showEmojiDrawer = !showEmojiDrawer },
                     onAttachPhoto = { chatPhotoPicker.openChooser() },
                     onTextChanged = { viewModel.onInputTextChanged(it) },
+                    onFieldValueChanged = { updated ->
+                        val clamped = SogoEmojiTextHelper.clampTextFieldValue(updated, 2000)
+                        messageFieldState = clamped
+                        viewModel.onInputTextChanged(clamped.text)
+                    },
                     onSend = {
                         showEmojiDrawer = false
                         viewModel.sendTextMessage()
@@ -1627,8 +1670,11 @@ fun ProfileAndChatScreen(
                 AnimatedVisibility(visible = showEmojiDrawer) {
                     ChatEmojiPickerDrawer(
                         onEmojiSelected = { emoji ->
-                            viewModel.onInputTextChanged(uiState.inputText + emoji)
-                        }
+                            val updated = SogoEmojiTextHelper.insertAtCursor(messageFieldState, emoji, 2000)
+                            messageFieldState = updated
+                            viewModel.onInputTextChanged(updated.text)
+                        },
+                        onOpenAllEmojis = { showAllChatEmojisDialog = true }
                     )
                 }
             }
@@ -3282,10 +3328,16 @@ fun ChatInputBar(
     onToggleEmojiDrawer: () -> Unit = {},
     onAttachPhoto: () -> Unit = {},
     onTextChanged: (String) -> Unit,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    inputFieldValue: TextFieldValue? = null,
+    onFieldValueChanged: ((TextFieldValue) -> Unit)? = null
 ) {
     val palette = LocalSogoPalette.current
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
+    val activeFieldValue = inputFieldValue ?: TextFieldValue(
+        text = inputText,
+        selection = TextRange(inputText.length)
+    )
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = palette.surface
@@ -3325,8 +3377,14 @@ fun ChatInputBar(
 
             // Text Input Field (multi-line up to 4 lines for comfortable composition)
             OutlinedTextField(
-                value = inputText,
-                onValueChange = onTextChanged,
+                value = activeFieldValue,
+                onValueChange = { updated ->
+                    if (onFieldValueChanged != null) {
+                        onFieldValueChanged(updated)
+                    } else {
+                        onTextChanged(SogoEmojiTextHelper.safeTruncate(updated.text, 2000))
+                    }
+                },
                 placeholder = { Text("Type a private message...", color = palette.textDim, fontSize = 13.sp) },
                 modifier = Modifier
                     .weight(1f)
@@ -3352,16 +3410,16 @@ fun ChatInputBar(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = inputText.isNotBlank() && !isSending, onClick = onSend)
+                    .clickable(enabled = activeFieldValue.text.isNotBlank() && !isSending, onClick = onSend)
                     .testTag("chat_send_button"),
-                color = if (inputText.isNotBlank() && !isSending) BurgundyPrimary else palette.surfaceVariant,
+                color = if (activeFieldValue.text.isNotBlank() && !isSending) BurgundyPrimary else palette.surfaceVariant,
                 shape = CircleShape
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send Message",
-                        tint = if (inputText.isNotBlank() && !isSending) GoldLight else palette.textDim,
+                        tint = if (activeFieldValue.text.isNotBlank() && !isSending) GoldLight else palette.textDim,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -3373,12 +3431,24 @@ fun ChatInputBar(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatEmojiPickerDrawer(
-    onEmojiSelected: (String) -> Unit
+    onEmojiSelected: (String) -> Unit,
+    onOpenAllEmojis: (() -> Unit)? = null
 ) {
     val palette = LocalSogoPalette.current
     var selectedCategory by remember { mutableIntStateOf(0) }
+    var showFallbackAllDialog by remember { mutableStateOf(false) }
     val categories = SogoEmojiCatalog.categories
     val activeCategory = categories.getOrElse(selectedCategory) { categories.first() }
+
+    if (showFallbackAllDialog) {
+        AllEmojisPickerDialog(
+            title = "Insert Emoji",
+            selectedEmoji = null,
+            dismissOnSelect = false,
+            onDismiss = { showFallbackAllDialog = false },
+            onEmojiSelected = onEmojiSelected
+        )
+    }
 
     Surface(
         color = palette.surface,
@@ -3396,8 +3466,35 @@ fun ChatEmojiPickerDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, GoldAccent),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (onOpenAllEmojis != null) onOpenAllEmojis() else showFallbackAllDialog = true
+                        }
+                        .testTag("chat_emoji_drawer_all_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "🔍+", fontSize = 13.sp)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "+ All",
+                            color = palette.goldSoft,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 categories.forEachIndexed { index, category ->
                     val isCurrent = index == selectedCategory
                     Surface(

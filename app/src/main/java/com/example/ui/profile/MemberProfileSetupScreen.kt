@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
@@ -74,11 +75,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.UserProfile
+import com.example.ui.common.AllEmojisPickerDialog
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.localization.SOGO_COMMON_COUNTRIES
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
 import com.example.ui.theme.AlertRed
@@ -277,7 +281,10 @@ fun MemberProfileSetupScreen(
     }
     var country by remember(initialProfile?.userId) { mutableStateOf((initialProfile?.country ?: "Philippines").take(60)) }
     var city by remember(initialProfile?.userId) { mutableStateOf((initialProfile?.city ?: "Makati").take(60)) }
-    var aboutMe by remember(initialProfile?.userId) { mutableStateOf(initialProfile?.aboutMe ?: "") }
+    var aboutMe by remember(initialProfile?.userId) {
+        mutableStateOf(TextFieldValue(initialProfile?.aboutMe ?: ""))
+    }
+    var showAboutMeEmojiPicker by remember { mutableStateOf(false) }
     var selectedPersonality by remember(initialProfile?.userId) {
         mutableStateOf(initialProfile?.personality ?: PERSONALITY_OPTIONS[0])
     }
@@ -1149,14 +1156,40 @@ fun MemberProfileSetupScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            if (showAboutMeEmojiPicker) {
+                AllEmojisPickerDialog(
+                    title = "Add Emoji to About Me",
+                    selectedEmoji = null,
+                    dismissOnSelect = false,
+                    onDismiss = { showAboutMeEmojiPicker = false },
+                    onEmojiSelected = { emoji ->
+                        aboutMe = SogoEmojiTextHelper.insertAtCursor(aboutMe, emoji, 500)
+                    }
+                )
+            }
+
             // About Me (Bio)
             OutlinedTextField(
                 value = aboutMe,
-                onValueChange = { if (it.length <= 500) aboutMe = it },
+                onValueChange = { aboutMe = SogoEmojiTextHelper.clampTextFieldValue(it, 500) },
                 label = { Text("About Me") },
                 placeholder = { Text("Tell members what makes you unique, your passions, or what you're looking for...") },
                 minLines = 3,
                 maxLines = 5,
+                trailingIcon = {
+                    IconButton(
+                        onClick = { showAboutMeEmojiPicker = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("setup_about_me_emoji_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.EmojiEmotions,
+                            contentDescription = "Add emoji to About Me",
+                            tint = accentHeader
+                        )
+                    }
+                },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = PhilippineGold,
                     unfocusedBorderColor = palette.outline,
@@ -1168,7 +1201,7 @@ fun MemberProfileSetupScreen(
                 shape = RoundedCornerShape(16.dp),
                 supportingText = {
                     Text(
-                        text = "${aboutMe.length}/500",
+                        text = "${aboutMe.text.length}/500",
                         color = palette.textMuted,
                         fontSize = 11.sp,
                         modifier = Modifier.fillMaxWidth(),
@@ -1257,8 +1290,12 @@ fun MemberProfileSetupScreen(
                         else -> {
                             localErrorMessage = null
                             onDismissError()
-                            val cleanRelationship = relationshipStatus.trim().takeIf { it.isNotBlank() }?.take(40)
-                            val cleanLookingFor = lookingFor.trim().takeIf { it.isNotBlank() }?.take(60)
+                            val cleanRelationship = relationshipStatus.trim().takeIf { it.isNotBlank() }?.let {
+                                SogoEmojiTextHelper.safeTruncate(it, 40)
+                            }
+                            val cleanLookingFor = lookingFor.trim().takeIf { it.isNotBlank() }?.let {
+                                SogoEmojiTextHelper.safeTruncate(it, 60)
+                            }
                             onSaveGlobalLanguages?.invoke(selectedLanguages, preferredLanguage)
                             if (onSaveFullProfile != null) {
                                 onSaveFullProfile(
@@ -1269,7 +1306,7 @@ fun MemberProfileSetupScreen(
                                     country,
                                     city,
                                     photoUrl,
-                                    aboutMe,
+                                    aboutMe.text,
                                     selectedPersonality,
                                     selectedInterests,
                                     cleanRelationship,
@@ -1284,7 +1321,7 @@ fun MemberProfileSetupScreen(
                                     country,
                                     city,
                                     photoUrl,
-                                    aboutMe,
+                                    aboutMe.text,
                                     selectedPersonality,
                                     selectedInterests
                                 )

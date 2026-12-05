@@ -2,10 +2,14 @@ package com.example.call
 
 import android.app.Application
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -153,6 +157,8 @@ class CallViewModel(
 
     private var previousAudioMode: Int? = null
     private var previousSpeakerState: Boolean? = null
+    private var callAudioFocusRequest: AudioFocusRequest? = null
+    private var hasCallAudioFocus: Boolean = false
 
     init {
         if (repository.getCurrentUserId() != null) {
@@ -418,6 +424,7 @@ class CallViewModel(
 
         endedResetJob?.cancel()
         endedResetJob = null
+        ringtonePlayer.stopAll()
 
         val normalizedType = if (callType == "AUDIO") "AUDIO" else "VIDEO"
         val callerName = callerProfile?.displayName?.takeIf { it.isNotBlank() } ?: "SOGO Member"
@@ -643,8 +650,9 @@ class CallViewModel(
         val newSpeaker = !_uiState.value.isSpeakerOn
         runCatching {
             val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            @Suppress("DEPRECATION")
-            am?.isSpeakerphoneOn = newSpeaker
+            if (am != null) {
+                applySpeakerRouting(am, newSpeaker)
+            }
         }
         _uiState.update { it.copy(isSpeakerOn = newSpeaker) }
     }
@@ -737,6 +745,7 @@ class CallViewModel(
 
         viewModelScope.launch {
             try {
+                ringtonePlayer.stopAll()
                 _uiState.update {
                     it.copy(
                         phase = CallPhase.CONNECTING,
@@ -1127,6 +1136,7 @@ class CallViewModel(
         runCatching {
             val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
+                requestCallAudioFocus(am)
                 if (previousAudioMode == null) {
                     previousAudioMode = am.mode
                 }
@@ -1135,9 +1145,60 @@ class CallViewModel(
                     previousSpeakerState = am.isSpeakerphoneOn
                 }
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = speakerOn
+                applySpeakerRouting(am, speakerOn)
             }
+        }
+    }
+
+    internal fun applySpeakerRouting(am: AudioManager, speakerOn: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val devices = am.availableCommunicationDevices
+                val targetDevice = if (speakerOn) {
+                    devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                } else {
+                    devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
+                        ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES }
+                        ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+                        ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+                        ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                        ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                }
+                if (targetDevice != null) {
+                    am.setCommunicationDevice(targetDevice)
+                } else if (!speakerOn) {
+                    am.clearCommunicationDevice()
+                }
+            }
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = speakerOn
+        }
+    }
+
+    private fun requestCallAudioFocus(am: AudioManager) {
+        if (hasCallAudioFocus) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener { }
+                .build()
+            callAudioFocusRequest = req
+            hasCallAudioFocus = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            val result = am.requestAudioFocus(
+                null,
+                AudioManager.STREAM_VOICE_CALL,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            )
+            hasCallAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
     }
 
@@ -1145,13 +1206,28 @@ class CallViewModel(
         runCatching {
             val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { am.clearCommunicationDevice() }
+                }
                 previousAudioMode?.let { am.mode = it }
                 previousSpeakerState?.let {
                     @Suppress("DEPRECATION")
                     am.isSpeakerphoneOn = it
                 }
+                if (hasCallAudioFocus) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        callAudioFocusRequest?.let { req ->
+                            runCatching { am.abandonAudioFocusRequest(req) }
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        runCatching { am.abandonAudioFocus(null) }
+                    }
+                }
             }
         }
+        callAudioFocusRequest = null
+        hasCallAudioFocus = false
         previousAudioMode = null
         previousSpeakerState = null
     }

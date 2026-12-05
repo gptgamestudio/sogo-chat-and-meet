@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
@@ -56,6 +57,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -79,7 +81,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -95,6 +99,8 @@ import com.example.data.model.NotificationPreferences
 import com.example.data.model.UserProfile
 import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.chat.MessageAppearanceDialog
+import com.example.ui.common.AllEmojisPickerDialog
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.localization.SOGO_COMMON_COUNTRIES
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
@@ -280,7 +286,10 @@ fun OwnProfileTab(
     }
 
     var usernameInput by remember(profile?.username) { mutableStateOf(profile?.username ?: "") }
-    var lookingForInput by remember(profile?.lookingFor) { mutableStateOf(profile?.lookingFor ?: "Serious Dating & Friendship") }
+    var lookingForInput by remember(profile?.lookingFor) {
+        val initialLookingFor = profile?.lookingFor ?: "Serious Dating & Friendship"
+        mutableStateOf(TextFieldValue(initialLookingFor, TextRange(initialLookingFor.length)))
+    }
     var relationshipStatusInput by remember(profile?.relationshipStatus) { mutableStateOf(profile?.relationshipStatus ?: "Single") }
     var preferredGender by remember(profile?.preferredGender) { mutableStateOf(profile?.preferredGender ?: "ALL") }
     var preferredCountry by remember(profile?.preferredCountry) { mutableStateOf(profile?.preferredCountry ?: "ALL") }
@@ -293,7 +302,27 @@ fun OwnProfileTab(
     var callPermissionMode by remember(profile?.callPermission) { mutableStateOf(CallPermissionMode.fromWire(profile?.callPermission)) }
     var directCallsEnabled by remember(profile?.directCallsEnabled) { mutableStateOf(profile?.directCallsEnabled ?: true) }
     var notifPrefs by remember(uiState.notificationPreferences) { mutableStateOf(uiState.notificationPreferences) }
-    var activityStatusInput by remember(profile?.activityStatus) { mutableStateOf(profile?.activityStatus.orEmpty()) }
+    var activityStatusInput by remember(profile?.activityStatus) {
+        val initialStatus = profile?.activityStatus.orEmpty()
+        mutableStateOf(TextFieldValue(initialStatus, TextRange(initialStatus.length)))
+    }
+    var activeEmojiFieldTarget by remember { mutableStateOf<String?>(null) }
+
+    activeEmojiFieldTarget?.let { target ->
+        AllEmojisPickerDialog(
+            title = if (target == "STATUS") "Add Emoji to Activity Status" else "Add Emoji to Looking For",
+            selectedEmoji = null,
+            dismissOnSelect = false,
+            onDismiss = { activeEmojiFieldTarget = null },
+            onEmojiSelected = { emoji ->
+                if (target == "STATUS") {
+                    activityStatusInput = SogoEmojiTextHelper.insertAtCursor(activityStatusInput, emoji, 80)
+                } else {
+                    lookingForInput = SogoEmojiTextHelper.insertAtCursor(lookingForInput, emoji, 60)
+                }
+            }
+        )
+    }
     var spokenLanguages by remember(profile?.languages) {
         mutableStateOf(profile?.languages?.takeIf { it.isNotEmpty() } ?: listOf("English"))
     }
@@ -597,9 +626,9 @@ fun OwnProfileTab(
                             "🌍 Exploring culture"
                         ).forEach { preset ->
                             FilterChip(
-                                selected = activityStatusInput == preset,
+                                selected = activityStatusInput.text == preset,
                                 onClick = {
-                                    activityStatusInput = preset
+                                    activityStatusInput = TextFieldValue(preset, TextRange(preset.length))
                                     onUpdateActivityStatus(preset)
                                 },
                                 label = { Text(preset, fontSize = 11.sp) },
@@ -617,9 +646,23 @@ fun OwnProfileTab(
                     ) {
                         OutlinedTextField(
                             value = activityStatusInput,
-                            onValueChange = { if (it.length <= 80) activityStatusInput = it },
+                            onValueChange = { activityStatusInput = SogoEmojiTextHelper.clampTextFieldValue(it, 80) },
                             placeholder = { Text("Share what you're up to right now...", color = palette.textMuted, fontSize = 12.sp) },
                             singleLine = true,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { activeEmojiFieldTarget = "STATUS" },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("own_status_emoji_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.EmojiEmotions,
+                                        contentDescription = "Add emoji to status",
+                                        tint = accentHeader
+                                    )
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("own_activity_status_input"),
@@ -631,7 +674,7 @@ fun OwnProfileTab(
                             )
                         )
                         Button(
-                            onClick = { onUpdateActivityStatus(activityStatusInput.trim().ifBlank { null }) },
+                            onClick = { onUpdateActivityStatus(activityStatusInput.text.trim().ifBlank { null }) },
                             colors = ButtonDefaults.buttonColors(containerColor = BurgundyPrimary),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -891,7 +934,7 @@ fun OwnProfileTab(
                             onUpdateLanguageAndPrivacySettings(
                                 spokenLanguages,
                                 preferredTranslationLanguage,
-                                activityStatusInput.trim().ifBlank { null },
+                                activityStatusInput.text.trim().ifBlank { null },
                                 profilePrivacy,
                                 storyPrivacy,
                                 messageRequestMode
@@ -930,10 +973,26 @@ fun OwnProfileTab(
                     )
                     OutlinedTextField(
                         value = lookingForInput,
-                        onValueChange = { if (it.length <= 60) lookingForInput = it },
+                        onValueChange = { lookingForInput = SogoEmojiTextHelper.clampTextFieldValue(it, 60) },
                         label = { Text("Looking For", color = palette.textMuted, fontSize = 11.sp) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { activeEmojiFieldTarget = "LOOKING_FOR" },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("own_looking_for_emoji_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.EmojiEmotions,
+                                    contentDescription = "Add emoji to Looking For",
+                                    tint = accentHeader
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("own_looking_for_input"),
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary, focusedBorderColor = GoldAccent, unfocusedBorderColor = palette.outline)
                     )
 
@@ -1012,13 +1071,18 @@ fun OwnProfileTab(
                         onClick = {
                             val minA = (preferredMinAgeText.toIntOrNull() ?: 18).coerceIn(18, 100)
                             val maxA = (preferredMaxAgeText.toIntOrNull() ?: 80).coerceIn(minA, 120)
-                            val cleanRelStatus = relationshipStatusInput.trim().takeIf { it.isNotBlank() }?.take(40)
+                            val cleanRelStatus = relationshipStatusInput.trim().takeIf { it.isNotBlank() }?.let {
+                                SogoEmojiTextHelper.safeTruncate(it, 40)
+                            }
+                            val cleanLookingFor = lookingForInput.text.trim().takeIf { it.isNotBlank() }?.let {
+                                SogoEmojiTextHelper.safeTruncate(it, 60)
+                            }
                             val prefWithRel = onSavePreferencesWithRelationship
                             if (prefWithRel != null) {
                                 prefWithRel(
                                     usernameInput.trim().takeIf { it.isNotBlank() },
                                     profile?.hobbies ?: emptyList(),
-                                    lookingForInput.trim().takeIf { it.isNotBlank() },
+                                    cleanLookingFor,
                                     cleanRelStatus,
                                     preferredGender,
                                     minA,
@@ -1033,7 +1097,7 @@ fun OwnProfileTab(
                                 onSaveDatingPreferences(
                                     usernameInput.trim().takeIf { it.isNotBlank() },
                                     profile?.hobbies ?: emptyList(),
-                                    lookingForInput.trim().takeIf { it.isNotBlank() },
+                                    cleanLookingFor,
                                     preferredGender,
                                     minA,
                                     maxA,

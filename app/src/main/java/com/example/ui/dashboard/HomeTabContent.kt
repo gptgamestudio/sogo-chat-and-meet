@@ -115,6 +115,7 @@ fun HomeTabContent(
     onWatchRewardedAd: () -> Unit = {},
     onOpenCreateStory: () -> Unit = {},
     onOpenStory: (StoryRecord) -> Unit = {},
+    onOpenMemberStories: ((StoryMemberGroup) -> Unit)? = null,
     onOpenEditStatus: () -> Unit = {},
     onOpenFriendsTab: () -> Unit = onOpenMembersTab,
     modifier: Modifier = Modifier
@@ -215,7 +216,8 @@ fun HomeTabContent(
                 currentUserProfile = uiState.currentUserProfile,
                 stories = uiState.stories,
                 onAddStoryClick = onOpenCreateStory,
-                onOpenStory = onOpenStory
+                onOpenStory = onOpenStory,
+                onOpenMemberStories = onOpenMemberStories
             )
         }
 

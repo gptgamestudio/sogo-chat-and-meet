@@ -30,6 +30,7 @@ import com.example.data.model.UserProfile
 import com.example.data.util.OperationType
 import com.example.data.util.handleFirestoreError
 import com.example.ui.auth.isGoogleAuthenticatedUser
+import com.example.ui.common.SogoEmojiTextHelper
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -568,31 +569,31 @@ class SogoRepository(
 
     override suspend fun saveUserProfile(profile: UserProfile) {
         val uid = requireUserId()
-        val safeDisplayName = profile.displayName.trim().ifBlank { "Member" }.take(50)
+        val safeDisplayName = SogoEmojiTextHelper.safeTruncate(profile.displayName.trim().ifBlank { "Member" }, 50)
         val safeUsername = profile.username?.trim()?.replace(Regex("[^a-zA-Z0-9_.]"), "")?.takeIf { it.isNotBlank() }?.take(32)
         val safeGender = profile.gender.trim().ifBlank { "Female" }.take(30)
-        val safeCountry = profile.country.trim().ifBlank { "Philippines" }.take(60)
-        val safeCity = profile.city?.trim()?.takeIf { it.isNotBlank() }?.take(60) ?: "Manila"
-        val safeAboutMe = (profile.aboutMe ?: "").trim().take(1000)
+        val safeCountry = SogoEmojiTextHelper.safeTruncate(profile.country.trim().ifBlank { "Philippines" }, 60)
+        val safeCity = profile.city?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) } ?: "Manila"
+        val safeAboutMe = SogoEmojiTextHelper.safeTruncate((profile.aboutMe ?: "").trim(), 1000)
         val safeBirthday = profile.birthday?.trim()?.takeIf { it.isNotBlank() }?.take(30)
-        val safePersonality = profile.personality?.trim()?.takeIf { it.isNotBlank() }?.take(100)
+        val safePersonality = profile.personality?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 100) }
         val safePhotoUrl = profile.photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }
         val safeCoverPhotoUrl = profile.coverPhotoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }
-        val safeLookingFor = profile.lookingFor?.trim()?.takeIf { it.isNotBlank() }?.take(60)
-        val safeRelationshipStatus = profile.relationshipStatus?.trim()?.takeIf { it.isNotBlank() }?.take(40)
+        val safeLookingFor = profile.lookingFor?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }
+        val safeRelationshipStatus = profile.relationshipStatus?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 40) }
         val safePreferredGender = profile.preferredGender.trim().takeIf {
             it in setOf("ALL", "Female", "Male", "Non-Binary")
         } ?: "ALL"
         val safeMinAge = profile.preferredMinAge.coerceIn(18, 100)
         val safeMaxAge = profile.preferredMaxAge.coerceIn(safeMinAge, 120)
-        val safePreferredCountry = profile.preferredCountry.trim().ifBlank { "ALL" }.take(60)
+        val safePreferredCountry = SogoEmojiTextHelper.safeTruncate(profile.preferredCountry.trim().ifBlank { "ALL" }, 60)
         val safeInterests = profile.interests
-            .map { it.trim() }
+            .map { SogoEmojiTextHelper.safeTruncate(it.trim(), 50) }
             .filter { it.isNotBlank() }
             .distinct()
             .take(25)
         val safeHobbies = profile.hobbies
-            .map { it.trim() }
+            .map { SogoEmojiTextHelper.safeTruncate(it.trim(), 50) }
             .filter { it.isNotBlank() }
             .distinct()
             .take(25)
@@ -602,7 +603,7 @@ class SogoRepository(
             .distinct()
             .take(15)
         val safePreferredLanguage = profile.preferredLanguage.trim().lowercase().takeIf { it.length in 2..16 } ?: "en"
-        val safeActivityStatus = profile.activityStatus?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+        val safeActivityStatus = profile.activityStatus?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 80) }
         val safeProfilePrivacy = profile.profilePrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS_ONLY") } ?: "PUBLIC"
         val safeStoryPrivacy = profile.storyPrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS", "ONLY_ME") } ?: "FRIENDS"
         val safeMessageRequestMode = profile.messageRequestMode.takeIf {
@@ -746,12 +747,12 @@ class SogoRepository(
         val docRef = db.collection("users").document(uid)
         val updateMap = mutableMapOf<String, Any?>(
             "username" to safeUsername,
-            "hobbies" to hobbies.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(25),
-            "lookingFor" to lookingFor?.trim()?.takeIf { it.isNotBlank() }?.take(60),
+            "hobbies" to hobbies.map { SogoEmojiTextHelper.safeTruncate(it.trim(), 50) }.filter { it.isNotBlank() }.distinct().take(25),
+            "lookingFor" to lookingFor?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) },
             "preferredGender" to safeGender,
             "preferredMinAge" to safeMinAge,
             "preferredMaxAge" to safeMaxAge,
-            "preferredCountry" to preferredCountry.trim().ifBlank { "ALL" }.take(60),
+            "preferredCountry" to SogoEmojiTextHelper.safeTruncate(preferredCountry.trim().ifBlank { "ALL" }, 60),
             "hideFromDiscovery" to hideFromDiscovery,
             "hideOnlineStatus" to hideOnlineStatus,
             "hideAge" to hideAge,
@@ -762,7 +763,7 @@ class SogoRepository(
             updateMap["isOnline"] = false
         }
         if (relationshipStatus != null) {
-            updateMap["relationshipStatus"] = relationshipStatus.trim().takeIf { it.isNotBlank() }?.take(40)
+            updateMap["relationshipStatus"] = relationshipStatus.trim().takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 40) }
         }
         try {
             docRef.update(updateMap).await()
@@ -998,7 +999,7 @@ class SogoRepository(
         val messageRef = db.collection("conversations").document(conversationId)
             .collection("messages").document(messageId)
 
-        val safeContent = content.trim().take(2000)
+        val safeContent = SogoEmojiTextHelper.safeTruncate(content.trim(), 2000)
         val safeMediaUrl = mediaUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }
 
         val messagePayload = mutableMapOf<String, Any?>(
@@ -1018,10 +1019,10 @@ class SogoRepository(
         replyToMessageId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let {
             messagePayload["replyToMessageId"] = it
         }
-        replyToSenderName?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+        replyToSenderName?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
             messagePayload["replyToSenderName"] = it
         }
-        replyToContent?.trim()?.takeIf { it.isNotBlank() }?.take(300)?.let {
+        replyToContent?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 300) }?.let {
             messagePayload["replyToContent"] = it
         }
 
@@ -1319,11 +1320,11 @@ class SogoRepository(
             "reportId" to reportId,
             "reporterId" to uid,
             "reportedId" to reportedId,
-            "reason" to reason.trim().ifBlank { "Inappropriate behavior" }.take(100),
+            "reason" to SogoEmojiTextHelper.safeTruncate(reason.trim().ifBlank { "Inappropriate behavior" }, 100),
             "status" to "PENDING",
             "createdAt" to FieldValue.serverTimestamp()
         )
-        val safeDetails = details?.trim()?.takeIf { it.isNotBlank() }?.take(1000)
+        val safeDetails = details?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 1000) }
         if (safeDetails != null) {
             payload["details"] = safeDetails
         }
@@ -1361,7 +1362,7 @@ class SogoRepository(
 
         val reportId = "creport_${UUID.randomUUID()}"
         val docRef = db.collection("content_reports").document(reportId)
-        val safeExcerpt = message.content.trim().ifBlank { "[${message.type} attachment]" }.take(500)
+        val safeExcerpt = SogoEmojiTextHelper.safeTruncate(message.content.trim().ifBlank { "[${message.type} attachment]" }, 500)
         val safeType = message.type.trim().uppercase().takeIf {
             it in setOf("TEXT", "IMAGE", "VOICE", "STICKER")
         } ?: "TEXT"
@@ -1373,11 +1374,11 @@ class SogoRepository(
             "messageId" to message.messageId.trim().take(128),
             "messageType" to safeType,
             "messageExcerpt" to safeExcerpt,
-            "reason" to reason.trim().ifBlank { "Inappropriate content" }.take(100),
+            "reason" to SogoEmojiTextHelper.safeTruncate(reason.trim().ifBlank { "Inappropriate content" }, 100),
             "status" to "PENDING",
             "createdAt" to FieldValue.serverTimestamp()
         )
-        val safeDetails = details?.trim()?.takeIf { it.isNotBlank() }?.take(1000)
+        val safeDetails = details?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 1000) }
         if (safeDetails != null) {
             payload["details"] = safeDetails
         }
@@ -1459,14 +1460,14 @@ class SogoRepository(
             "notificationId" to notifId,
             "userId" to targetUid,
             "senderId" to uid,
-            "title" to title.trim().ifBlank { "SOGO Activity" }.take(100),
-            "body" to body.trim().ifBlank { "Tap to view" }.take(500),
+            "title" to SogoEmojiTextHelper.safeTruncate(title.trim().ifBlank { "SOGO Activity" }, 100),
+            "body" to SogoEmojiTextHelper.safeTruncate(body.trim().ifBlank { "Tap to view" }, 500),
             "type" to type,
             "isRead" to false,
             "createdAt" to FieldValue.serverTimestamp()
         )
         if (!data.isNullOrBlank()) {
-            payload["data"] = data.take(500)
+            payload["data"] = SogoEmojiTextHelper.safeTruncate(data, 500)
         }
         try {
             db.collection("notifications").document(notifId).set(payload).await()
@@ -1515,7 +1516,7 @@ class SogoRepository(
             "photoUrl" to safeUrl,
             "createdAt" to FieldValue.serverTimestamp()
         )
-        caption?.trim()?.takeIf { it.isNotBlank() }?.take(200)?.let {
+        caption?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 200) }?.let {
             payload["caption"] = it
         }
         try {
@@ -1632,7 +1633,7 @@ class SogoRepository(
         val uid = requireUserId()
         val safeLanguages = languages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(15)
         val safeLangCode = preferredLanguage.trim().lowercase().takeIf { it.length in 2..16 } ?: "en"
-        val safeStatus = activityStatus?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+        val safeStatus = activityStatus?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 80) }
         val safeProfilePrivacy = profilePrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS_ONLY") } ?: "PUBLIC"
         val safeStoryPrivacy = storyPrivacy.takeIf { it in setOf("PUBLIC", "FRIENDS", "ONLY_ME") } ?: "FRIENDS"
         val safeReqMode = messageRequestMode.takeIf { it in setOf("EVERYONE", "FRIENDS_AND_MATCHES_DIRECT") } ?: "EVERYONE"
@@ -1659,7 +1660,7 @@ class SogoRepository(
 
     override suspend fun updateActivityStatus(status: String?) {
         val uid = requireUserId()
-        val safeStatus = status?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+        val safeStatus = status?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 80) }
         val docRef = db.collection("users").document(uid)
         try {
             docRef.update(
@@ -1785,7 +1786,7 @@ class SogoRepository(
                     "likedUserId" to targetUid,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                myProfile?.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+                myProfile?.displayName?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
                     payload["likerName"] = it
                 }
                 myProfile?.photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
@@ -1835,7 +1836,7 @@ class SogoRepository(
         if (targetUid.isBlank() || targetUid == uid) return
         val visitId = "visit_${uid}_${targetUid}"
         val docRef = db.collection("profile_visits").document(visitId)
-        val visitorName = myProfile?.displayName?.trim()?.ifBlank { "Member" }?.take(60) ?: "Member"
+        val visitorName = myProfile?.displayName?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) } ?: "Member"
         val payload = mutableMapOf<String, Any?>(
             "visitId" to visitId,
             "visitorId" to uid,
@@ -2128,9 +2129,9 @@ class SogoRepository(
         val payload = mutableMapOf<String, Any?>(
             "callId" to callId,
             "callerId" to uid,
-            "callerName" to callerName.trim().ifBlank { "Member" }.take(60),
+            "callerName" to SogoEmojiTextHelper.safeTruncate(callerName.trim().ifBlank { "Member" }, 60),
             "calleeId" to callee.userId,
-            "calleeName" to callee.displayName.trim().ifBlank { "Member" }.take(60),
+            "calleeName" to SogoEmojiTextHelper.safeTruncate(callee.displayName.trim().ifBlank { "Member" }, 60),
             "participantUids" to participants,
             "callType" to if (callType == "AUDIO") "AUDIO" else "VIDEO",
             "status" to "RINGING",
@@ -2399,15 +2400,15 @@ class SogoRepository(
         groupName: String?
     ): String {
         val uid = requireUserId()
-        val trimmedContent = content.trim().take(500)
+        val trimmedContent = SogoEmojiTextHelper.safeTruncate(content.trim(), 500)
         require(trimmedContent.isNotEmpty()) { "Activity post cannot be empty." }
 
         val postId = "post_${UUID.randomUUID().toString().replace("-", "")}"
         val docRef = db.collection(ACTIVITIES_COLLECTION).document(postId)
-        val cleanAuthorName = (authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member").take(60)
-        val cleanUsername = (authorProfile?.username?.trim()?.takeIf { it.isNotBlank() } ?: cleanAuthorName).take(60)
-        val cleanActivityType = activityTag.trim().ifBlank { "General Activities" }.take(40)
-        val cleanMoodEmoji = moodEmoji.trim().ifBlank { "✨" }.take(16)
+        val cleanAuthorName = SogoEmojiTextHelper.safeTruncate(authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member", 60)
+        val cleanUsername = SogoEmojiTextHelper.safeTruncate(authorProfile?.username?.trim()?.takeIf { it.isNotBlank() } ?: cleanAuthorName, 60)
+        val cleanActivityType = SogoEmojiTextHelper.safeTruncate(activityTag.trim().ifBlank { "General Activities" }, 40)
+        val cleanMoodEmoji = SogoEmojiTextHelper.safeTruncateEmoji(moodEmoji, 16).ifBlank { "✨" }
         val payload = mutableMapOf<String, Any?>(
             "postId" to postId,
             "userId" to uid,
@@ -2434,18 +2435,18 @@ class SogoRepository(
         authorProfile?.photoUrl?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
             payload["authorPhotoUrl"] = it
         }
-        if (!authorProfile?.city.isNullOrBlank()) {
-            payload["authorCity"] = authorProfile?.city?.take(60)
+        authorProfile?.city?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
+            payload["authorCity"] = it
         }
-        if (!authorProfile?.country.isNullOrBlank()) {
-            payload["authorCountry"] = authorProfile?.country?.take(60)
+        authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
+            payload["authorCountry"] = it
         }
         imageUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
             payload["imageUrl"] = it
         }
         groupId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let { gid ->
             payload["groupId"] = gid
-            groupName?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { gname ->
+            groupName?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 80) }?.let { gname ->
                 payload["groupName"] = gname
             }
         }
@@ -2500,7 +2501,7 @@ class SogoRepository(
 
     override suspend fun toggleActivityReaction(postId: String, emoji: String) {
         val uid = requireUserId()
-        val cleanEmoji = emoji.trim().take(16)
+        val cleanEmoji = SogoEmojiTextHelper.safeTruncateEmoji(emoji, 16)
         if (cleanEmoji.isEmpty()) return
 
         val postRef = db.collection(ACTIVITIES_COLLECTION).document(postId)
@@ -2647,12 +2648,12 @@ class SogoRepository(
         parentCommentAuthorId: String?
     ) {
         val uid = requireUserId()
-        val trimmed = content.trim().take(500)
+        val trimmed = SogoEmojiTextHelper.safeTruncate(content.trim(), 500)
         require(trimmed.isNotEmpty()) { "Comment cannot be empty." }
         val commentId = "cmt_${UUID.randomUUID().toString().replace("-", "")}"
         val postRef = db.collection(ACTIVITIES_COLLECTION).document(postId)
         val commentRef = postRef.collection("comments").document(commentId)
-        val authorLabel = (authorProfile?.displayName?.trim()?.ifBlank { "Member" } ?: "Member").take(60)
+        val authorLabel = SogoEmojiTextHelper.safeTruncate(authorProfile?.displayName?.trim()?.ifBlank { "Member" } ?: "Member", 60)
         val payload = mutableMapOf<String, Any?>(
             "commentId" to commentId,
             "postId" to postId,
@@ -2667,7 +2668,7 @@ class SogoRepository(
         parentCommentId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let {
             payload["parentCommentId"] = it
         }
-        replyToAuthorName?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+        replyToAuthorName?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
             payload["replyToAuthorName"] = it
         }
         try {
@@ -2687,7 +2688,7 @@ class SogoRepository(
                     targetUid = postAuthorId,
                     type = "ACTIVITY_COMMENT",
                     title = "💬 $authorLabel commented on your post",
-                    body = trimmed.take(120),
+                    body = SogoEmojiTextHelper.safeTruncate(trimmed, 120),
                     data = postId
                 )
             }
@@ -2696,7 +2697,7 @@ class SogoRepository(
                     targetUid = parentCommentAuthorId,
                     type = "COMMENT_REPLY",
                     title = "↩️ $authorLabel replied to your comment",
-                    body = trimmed.take(120),
+                    body = SogoEmojiTextHelper.safeTruncate(trimmed, 120),
                     data = postId
                 )
             }
@@ -2776,12 +2777,12 @@ class SogoRepository(
             "reporterId" to uid,
             "postId" to post.resolvedPostId,
             "authorId" to postOwnerId,
-            "postExcerpt" to post.content.trim().ifBlank { "[Activity photo]" }.take(500),
-            "reason" to reason.trim().ifBlank { "Inappropriate content" }.take(100),
+            "postExcerpt" to SogoEmojiTextHelper.safeTruncate(post.content.trim().ifBlank { "[Activity photo]" }, 500),
+            "reason" to SogoEmojiTextHelper.safeTruncate(reason.trim().ifBlank { "Inappropriate content" }, 100),
             "status" to "PENDING",
             "createdAt" to FieldValue.serverTimestamp()
         )
-        details?.trim()?.takeIf { it.isNotBlank() }?.take(1000)?.let {
+        details?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 1000) }?.let {
             payload["details"] = it
         }
         try {
@@ -2796,7 +2797,7 @@ class SogoRepository(
 
     override suspend fun toggleChatMessageReaction(conversationId: String, messageId: String, emoji: String) {
         val uid = requireUserId()
-        val cleanEmoji = emoji.trim().take(16)
+        val cleanEmoji = SogoEmojiTextHelper.safeTruncateEmoji(emoji, 16)
         if (cleanEmoji.isEmpty()) return
 
         val msgRef = db.collection("conversations").document(conversationId)
@@ -3187,7 +3188,7 @@ class SogoRepository(
 
         val likeId = "dlike_${uid}_${targetUid}"
         val likeRef = db.collection("dating_likes").document(likeId)
-        val myName = myProfile?.displayName?.trim()?.ifBlank { "SOGO Member" }?.take(60) ?: "SOGO Member"
+        val myName = myProfile?.displayName?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) } ?: "SOGO Member"
 
         try {
             val existingLike = likeRef.get().await()
@@ -3411,7 +3412,7 @@ class SogoRepository(
         privacy: String
     ): String {
         val uid = requireUserId()
-        val safeText = text.trim().take(300)
+        val safeText = SogoEmojiTextHelper.safeTruncate(text.trim(), 300)
         val safeMedia = mediaUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }
         require(safeText.isNotEmpty() || safeMedia != null) { "Add story text or a photo first." }
 
@@ -3422,7 +3423,7 @@ class SogoRepository(
         val payload = mutableMapOf<String, Any?>(
             "storyId" to storyId,
             "authorId" to uid,
-            "authorName" to (authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member").take(60),
+            "authorName" to SogoEmojiTextHelper.safeTruncate(authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member", 60),
             "text" to safeText,
             "backgroundHex" to safeBg,
             "privacy" to safePrivacy,
@@ -3434,7 +3435,7 @@ class SogoRepository(
         authorProfile?.photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
             payload["authorPhotoUrl"] = it
         }
-        authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.take(60)?.let {
+        authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
             payload["authorCountry"] = it
         }
         if (safeMedia != null) {
@@ -3473,13 +3474,16 @@ class SogoRepository(
 
     override suspend fun reactToStory(storyId: String, emoji: String, authorId: String) {
         val uid = requireUserId()
-        val cleanEmoji = emoji.trim().take(16)
+        val cleanEmoji = SogoEmojiTextHelper.safeTruncateEmoji(emoji, 16)
         if (storyId.isBlank() || cleanEmoji.isEmpty()) return
         val storyRef = db.collection("stories").document(storyId)
         try {
             db.runTransaction { tx ->
                 val snap = tx.get(storyRef)
                 if (!snap.exists()) return@runTransaction null
+                if (snap.getString("privacy") == "ONLY_ME" && snap.getString("authorId") != uid) {
+                    return@runTransaction null
+                }
                 val viewers = (snap.get("viewerIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                 val nextViewers = if (uid in viewers || snap.getString("authorId") == uid) viewers else viewers + uid
                 val rawReactions = snap.get("reactions") as? Map<*, *>
@@ -3489,7 +3493,11 @@ class SogoRepository(
                     val value = v as? String
                     if (!key.isNullOrBlank() && !value.isNullOrBlank()) nextReactions[key] = value
                 }
-                nextReactions[uid] = cleanEmoji
+                if (nextReactions[uid] == cleanEmoji) {
+                    nextReactions.remove(uid)
+                } else {
+                    nextReactions[uid] = cleanEmoji
+                }
                 tx.update(
                     storyRef,
                     mapOf(
@@ -3524,10 +3532,10 @@ class SogoRepository(
 
     override suspend fun replyToStory(story: StoryRecord, myProfile: UserProfile?, messageText: String) {
         val uid = requireUserId()
-        val trimmed = messageText.trim().take(1000)
+        val trimmed = SogoEmojiTextHelper.safeTruncate(messageText.trim(), 1000)
         if (trimmed.isEmpty() || story.authorId.isBlank() || story.authorId == uid) return
         val convId = ensureConversationExists(story.authorId)
-        val preview = story.text.ifBlank { "Photo story" }.take(80)
+        val preview = SogoEmojiTextHelper.safeTruncate(story.text.ifBlank { "Photo story" }, 80)
         sendReplyMessage(
             conversationId = convId,
             receiverId = story.authorId,
@@ -3542,7 +3550,7 @@ class SogoRepository(
             targetUid = story.authorId,
             type = "STORY_REPLY",
             title = "💬 $senderLabel replied to your story",
-            body = trimmed.take(120),
+            body = SogoEmojiTextHelper.safeTruncate(trimmed, 120),
             data = story.storyId
         )
     }
@@ -3599,8 +3607,8 @@ class SogoRepository(
         coverEmoji: String
     ): String {
         val uid = requireUserId()
-        val cleanName = name.trim().take(60)
-        val cleanDesc = description.trim().take(300)
+        val cleanName = SogoEmojiTextHelper.safeTruncate(name.trim(), 60)
+        val cleanDesc = SogoEmojiTextHelper.safeTruncate(description.trim(), 300)
         require(cleanName.length >= 2 && cleanDesc.length >= 4) {
             "Enter a group name (2+ chars) and description (4+ chars)."
         }
@@ -3613,12 +3621,12 @@ class SogoRepository(
             "groupId" to groupId,
             "name" to cleanName,
             "description" to cleanDesc,
-            "category" to category.trim().ifBlank { "Global Culture" }.take(40),
-            "language" to language.trim().ifBlank { "English" }.take(40),
-            "countryScope" to countryScope.trim().ifBlank { "Global" }.take(60),
-            "coverEmoji" to coverEmoji.trim().ifBlank { "🌍" }.take(16),
+            "category" to SogoEmojiTextHelper.safeTruncate(category.trim().ifBlank { "Global Culture" }, 40),
+            "language" to SogoEmojiTextHelper.safeTruncate(language.trim().ifBlank { "English" }, 40),
+            "countryScope" to SogoEmojiTextHelper.safeTruncate(countryScope.trim().ifBlank { "Global" }, 60),
+            "coverEmoji" to SogoEmojiTextHelper.safeTruncateEmoji(coverEmoji, 16).ifBlank { "🌍" },
             "creatorId" to uid,
-            "creatorName" to (authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member").take(60),
+            "creatorName" to SogoEmojiTextHelper.safeTruncate(authorProfile?.displayName?.trim()?.ifBlank { "SOGO Member" } ?: "SOGO Member", 60),
             "memberCount" to 1L,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()

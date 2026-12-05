@@ -59,6 +59,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -68,6 +69,7 @@ import com.example.data.model.CommunityGroup
 import com.example.data.model.UserProfile
 import com.example.ui.common.AllEmojisPickerDialog
 import com.example.ui.common.SogoEmojiCatalog
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.profile.PhotoCropAspect
 import com.example.ui.profile.ProfilePhotoHelper
 import com.example.ui.profile.ProfilePhotoSourceDialog
@@ -104,7 +106,7 @@ fun PostCreationSheet(
     val palette = LocalSogoPalette.current
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var content by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf(TextFieldValue("")) }
     var selectedCategory by remember { mutableStateOf(SogoEmojiCatalog.activityMoods.first()) }
     var selectedGroupId by remember(initialGroupId) { mutableStateOf(initialGroupId) }
     var attachedImageDataUri by remember { mutableStateOf<String?>(null) }
@@ -129,11 +131,10 @@ fun PostCreationSheet(
         AllEmojisPickerDialog(
             title = "Insert Emoji",
             selectedEmoji = null,
+            dismissOnSelect = false,
             onDismiss = { showAllEmojisDialog = false },
             onEmojiSelected = { emoji ->
-                if (content.length + emoji.length <= 500) {
-                    content += emoji
-                }
+                content = SogoEmojiTextHelper.insertAtCursor(content, emoji, 500)
             }
         )
     }
@@ -299,7 +300,7 @@ fun PostCreationSheet(
 
             OutlinedTextField(
                 value = content,
-                onValueChange = { if (it.length <= 500) content = it },
+                onValueChange = { content = SogoEmojiTextHelper.clampTextFieldValue(it, 500) },
                 label = { Text("What are you doing right now?", color = palette.textMuted) },
                 placeholder = {
                     Text(
@@ -357,7 +358,7 @@ fun PostCreationSheet(
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    if (content.length + quick.length <= 500) content += quick
+                                    content = SogoEmojiTextHelper.insertAtCursor(content, quick, 500)
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -367,7 +368,7 @@ fun PostCreationSheet(
                     }
                 }
                 Text(
-                    text = "${content.length}/500",
+                    text = "${content.text.length}/500",
                     color = palette.textDim,
                     fontSize = 11.sp
                 )
@@ -541,7 +542,7 @@ fun PostCreationSheet(
                         val chosenGroup = communityGroups.firstOrNull { it.groupId == selectedGroupId }
                         if (onSubmitPostWithGroup != null) {
                             onSubmitPostWithGroup(
-                                content,
+                                content.text,
                                 selectedCategory.first,
                                 selectedCategory.second,
                                 attachedImageDataUri,
@@ -552,7 +553,7 @@ fun PostCreationSheet(
                             }
                         } else {
                             onSubmitPost(
-                                content,
+                                content.text,
                                 selectedCategory.first,
                                 selectedCategory.second,
                                 attachedImageDataUri
@@ -561,7 +562,7 @@ fun PostCreationSheet(
                             }
                         }
                     },
-                    enabled = content.isNotBlank() && !isPosting && !imagePicker.isProcessing,
+                    enabled = content.text.isNotBlank() && !isPosting && !imagePicker.isProcessing,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)

@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -44,10 +46,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CommunityGroup
+import com.example.ui.common.AllEmojisPickerDialog
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
 import com.example.ui.theme.LocalSogoPalette
@@ -229,15 +234,39 @@ fun CreateCommunityGroupDialog(
     ) -> Unit
 ) {
     val palette = LocalSogoPalette.current
-    var name by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(TextFieldValue("")) }
+    var description by remember { mutableStateOf(TextFieldValue("")) }
     var category by remember { mutableStateOf("Global Culture") }
     var language by remember { mutableStateOf("English") }
     var countryScope by remember { mutableStateOf("Global") }
     var emoji by remember { mutableStateOf("🌍") }
+    var activeEmojiTarget by remember { mutableStateOf<String?>(null) }
 
     val emojiChoices = listOf("🌍", "☕", "🎶", "✈️", "🎮", "📚", "🍜", "💬")
+    val displayedCoverChoices = remember(emoji) {
+        (listOf(emoji) + emojiChoices).distinct()
+    }
     val categories = listOf("Global Culture", "Language Exchange", "Travel & Meetups", "Music & Arts", "Tech & Creators", "Food & Lifestyle")
+
+    activeEmojiTarget?.let { target ->
+        AllEmojisPickerDialog(
+            title = when (target) {
+                "COVER" -> "Select Group Cover Emoji"
+                "NAME" -> "Insert Emoji in Group Name"
+                else -> "Insert Emoji in Description"
+            },
+            selectedEmoji = if (target == "COVER") emoji else null,
+            dismissOnSelect = target == "COVER",
+            onDismiss = { activeEmojiTarget = null },
+            onEmojiSelected = { picked ->
+                when (target) {
+                    "COVER" -> emoji = picked
+                    "NAME" -> name = SogoEmojiTextHelper.insertAtCursor(name, picked, 50)
+                    else -> description = SogoEmojiTextHelper.insertAtCursor(description, picked, 200)
+                }
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -254,15 +283,16 @@ fun CreateCommunityGroupDialog(
             ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    emojiChoices.forEach { item ->
+                    displayedCoverChoices.forEach { item ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (emoji == item) palette.burgundy else palette.surfaceVariant,
                             border = BorderStroke(1.dp, if (emoji == item) palette.gold else palette.outline),
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { emoji = item }
                         ) {
@@ -275,13 +305,45 @@ fun CreateCommunityGroupDialog(
                             }
                         }
                     }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.surfaceVariant,
+                        border = BorderStroke(1.dp, palette.gold),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { activeEmojiTarget = "COVER" }
+                            .testTag("create_group_all_cover_emojis_button")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(text = "+ All", color = palette.goldSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
 
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { if (it.length <= 50) name = it },
+                    onValueChange = { name = SogoEmojiTextHelper.clampTextFieldValue(it, 50) },
                     label = { Text("Group Name", color = palette.textMuted) },
                     singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { activeEmojiTarget = "NAME" },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("create_group_name_emoji_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEmotions,
+                                contentDescription = "Insert emoji in group name",
+                                tint = palette.goldSoft
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("create_group_name_input"),
@@ -295,10 +357,26 @@ fun CreateCommunityGroupDialog(
 
                 OutlinedTextField(
                     value = description,
-                    onValueChange = { if (it.length <= 200) description = it },
+                    onValueChange = { description = SogoEmojiTextHelper.clampTextFieldValue(it, 200) },
                     label = { Text("Description", color = palette.textMuted) },
                     maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { activeEmojiTarget = "DESC" },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("create_group_desc_emoji_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEmotions,
+                                contentDescription = "Insert emoji in group description",
+                                tint = palette.goldSoft
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_group_desc_input"),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = palette.textPrimary,
                         unfocusedTextColor = palette.textPrimary,
@@ -360,8 +438,8 @@ fun CreateCommunityGroupDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onCreateGroup(name, description, category, language, countryScope.ifBlank { "Global" }, emoji) },
-                enabled = !isSaving && name.isNotBlank(),
+                onClick = { onCreateGroup(name.text, description.text, category, language, countryScope.ifBlank { "Global" }, emoji) },
+                enabled = !isSaving && name.text.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy),
                 modifier = Modifier
                     .heightIn(min = 48.dp)

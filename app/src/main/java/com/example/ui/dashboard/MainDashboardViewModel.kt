@@ -29,6 +29,7 @@ import com.example.data.repository.RecentLoginRequiredException
 import com.example.data.repository.SogoDataSource
 import com.example.data.repository.SogoRepository
 import com.example.ui.common.MemberPresenceFormatter
+import com.example.ui.common.SogoEmojiTextHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2007,19 +2008,19 @@ class MainDashboardViewModel(
                 val profile = (existing ?: UserProfile(userId = uid)).copy(
                     userId = uid,
                     username = username?.trim()?.replace(Regex("[^a-zA-Z0-9_.]"), "")?.takeIf { it.isNotBlank() }?.take(32),
-                    displayName = displayName.trim().ifBlank { "Member" }.take(50),
+                    displayName = SogoEmojiTextHelper.safeTruncate(displayName.trim().ifBlank { "Member" }, 50),
                     birthday = birthday.trim().take(30),
                     age = age,
                     gender = gender.trim().ifBlank { "Female" }.take(30),
-                    country = country.trim().ifBlank { "Philippines" }.take(60),
-                    city = city.trim().takeIf { it.isNotBlank() }?.take(60) ?: "Manila",
+                    country = SogoEmojiTextHelper.safeTruncate(country.trim().ifBlank { "Philippines" }, 60),
+                    city = city.trim().takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) } ?: "Manila",
                     photoUrl = photoUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 },
-                    aboutMe = aboutMe.trim().take(1000),
-                    personality = personality.trim().takeIf { it.isNotBlank() }?.take(100),
+                    aboutMe = SogoEmojiTextHelper.safeTruncate(aboutMe.trim(), 1000),
+                    personality = personality.trim().takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 100) },
                     hobbies = hobbies.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(25),
                     interests = interests.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(25),
-                    lookingFor = lookingFor?.trim()?.takeIf { it.isNotBlank() }?.take(60),
-                    relationshipStatus = relationshipStatus?.trim()?.takeIf { it.isNotBlank() }?.take(40),
+                    lookingFor = lookingFor?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) },
+                    relationshipStatus = relationshipStatus?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 40) },
                     languages = finalLanguages,
                     preferredLanguage = finalPreferredLang,
                     isOnline = true,
@@ -2276,7 +2277,7 @@ class MainDashboardViewModel(
             try {
                 val cleanLanguages = languages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
                 val cleanPrefLang = preferredLanguage.trim().lowercase().ifBlank { "en" }
-                val cleanStatus = activityStatus?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+                val cleanStatus = activityStatus?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 80) }
                 repository.updateLanguageAndPrivacySettings(
                     languages = cleanLanguages,
                     preferredLanguage = cleanPrefLang,
@@ -2307,7 +2308,7 @@ class MainDashboardViewModel(
     fun updateActivityStatus(status: String?) {
         viewModelScope.launch {
             try {
-                val clean = status?.trim()?.takeIf { it.isNotBlank() }?.take(80)
+                val clean = status?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 80) }
                 repository.updateActivityStatus(clean)
                 _currentUserProfile.value = _currentUserProfile.value?.copy(activityStatus = clean)
                 _actionStatusMessage.value = if (clean != null) {

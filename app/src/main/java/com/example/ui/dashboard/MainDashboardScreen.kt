@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.HowToReg
@@ -85,7 +86,9 @@ import com.example.ui.common.CountryFlagHelper
 import com.example.update.AppUpdateCheckState
 import com.example.update.AppUpdateParser
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,8 +104,10 @@ import com.example.data.model.UserProfile
 import com.example.ui.auth.requestGoogleIdToken
 import com.example.ui.auth.signOut
 import com.example.call.CallRingtoneConfig
+import com.example.ui.common.AllEmojisPickerDialog
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.common.PresenceDot
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.profile.MemberProfileSetupScreen
@@ -179,7 +184,8 @@ fun MainDashboardScreen(
     var showConversationsInbox by remember { mutableStateOf(false) }
     var showNotificationsInbox by remember { mutableStateOf(false) }
     var showCreateStoryDialog by remember { mutableStateOf(false) }
-    var activeViewerStory by remember { mutableStateOf<StoryRecord?>(null) }
+    var activeViewerAuthorId by remember { mutableStateOf<String?>(null) }
+    var activeViewerInitialIndex by remember { mutableIntStateOf(0) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showEditStatusDialog by remember { mutableStateOf(false) }
     var pendingBlockMember by remember { mutableStateOf<UserProfile?>(null) }
@@ -235,23 +241,37 @@ fun MainDashboardScreen(
         )
     }
 
-    activeViewerStory?.let { story ->
-        StoryViewerDialog(
-            story = story,
-            currentUid = uiState.currentUserProfile?.userId,
-            onDismiss = { activeViewerStory = null },
-            onMarkViewed = { viewModel.markStoryViewed(it) },
-            onReact = { storyId, emoji, authorId ->
-                viewModel.reactToStory(storyId, emoji, authorId)
-            },
-            onReply = { targetStory, messageText ->
-                viewModel.replyToStory(targetStory, messageText)
-            },
-            onDeleteStory = { storyId ->
-                viewModel.deleteStory(storyId)
-                activeViewerStory = null
-            }
-        )
+    activeViewerAuthorId?.let { viewerAuthorId ->
+        val myUid = uiState.currentUserProfile?.userId
+        val viewerMemberStories = remember(uiState.stories, viewerAuthorId, myUid) {
+            groupStoriesByMember(uiState.stories, myUid)
+                .firstOrNull { it.authorId == viewerAuthorId }
+                ?.stories
+                .orEmpty()
+        }
+        if (viewerMemberStories.isEmpty()) {
+            activeViewerAuthorId = null
+        } else {
+            StoryViewerDialog(
+                memberStories = viewerMemberStories,
+                initialIndex = activeViewerInitialIndex,
+                currentUid = myUid,
+                onDismiss = { activeViewerAuthorId = null },
+                onMarkViewed = { viewModel.markStoryViewed(it) },
+                onReact = { storyId, emoji, authorId ->
+                    viewModel.reactToStory(storyId, emoji, authorId)
+                },
+                onReply = { targetStory, messageText ->
+                    viewModel.replyToStory(targetStory, messageText)
+                },
+                onDeleteStory = { storyId ->
+                    viewModel.deleteStory(storyId)
+                    if (viewerMemberStories.size <= 1) {
+                        activeViewerAuthorId = null
+                    }
+                }
+            )
+        }
     }
 
     if (showCreateGroupDialog) {
@@ -274,8 +294,23 @@ fun MainDashboardScreen(
 
     if (showEditStatusDialog) {
         var statusText by remember(uiState.currentUserProfile?.activityStatus) {
-            mutableStateOf(uiState.currentUserProfile?.activityStatus.orEmpty())
+            val initial = uiState.currentUserProfile?.activityStatus.orEmpty()
+            mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
         }
+        var showQuickStatusEmojiPicker by remember { mutableStateOf(false) }
+
+        if (showQuickStatusEmojiPicker) {
+            AllEmojisPickerDialog(
+                title = "Add Emoji to Status",
+                selectedEmoji = null,
+                dismissOnSelect = false,
+                onDismiss = { showQuickStatusEmojiPicker = false },
+                onEmojiSelected = { emoji ->
+                    statusText = SogoEmojiTextHelper.insertAtCursor(statusText, emoji, 80)
+                }
+            )
+        }
+
         AlertDialog(
             onDismissRequest = { showEditStatusDialog = false },
             containerColor = palette.surface,
@@ -304,7 +339,9 @@ fun MainDashboardScreen(
                                 border = BorderStroke(1.dp, palette.outline),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { statusText = preset }
+                                    .clickable {
+                                        statusText = TextFieldValue(preset, TextRange(preset.length))
+                                    }
                             ) {
                                 Text(
                                     text = preset,
@@ -317,9 +354,23 @@ fun MainDashboardScreen(
                     }
                     OutlinedTextField(
                         value = statusText,
-                        onValueChange = { if (it.length <= 80) statusText = it },
+                        onValueChange = { statusText = SogoEmojiTextHelper.clampTextFieldValue(it, 80) },
                         placeholder = { Text("What's your current vibe?", color = palette.textMuted) },
                         singleLine = true,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showQuickStatusEmojiPicker = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("quick_status_emoji_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.EmojiEmotions,
+                                    contentDescription = "Add emoji to quick status",
+                                    tint = palette.goldSoft
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_status_input"),
@@ -335,7 +386,7 @@ fun MainDashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.updateActivityStatus(statusText.trim().ifBlank { null })
+                        viewModel.updateActivityStatus(statusText.text.trim().ifBlank { null })
                         showEditStatusDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = palette.burgundy),
@@ -1419,8 +1470,21 @@ fun MainDashboardScreen(
                             onWatchRewardedAd = onWatchRewardedAd,
                             onOpenCreateStory = { showCreateStoryDialog = true },
                             onOpenStory = { story ->
-                                activeViewerStory = story
+                                val myUid = uiState.currentUserProfile?.userId
+                                val group = groupStoriesByMember(uiState.stories, myUid)
+                                    .firstOrNull { it.authorId == story.authorId }
+                                val idx = group?.stories?.indexOfFirst { it.storyId == story.storyId }
+                                    ?.takeIf { it >= 0 } ?: (group?.initialStoryIndex ?: 0)
+                                activeViewerAuthorId = story.authorId
+                                activeViewerInitialIndex = idx
                                 viewModel.markStoryViewed(story.storyId)
+                            },
+                            onOpenMemberStories = { group ->
+                                activeViewerAuthorId = group.authorId
+                                activeViewerInitialIndex = group.initialStoryIndex
+                                group.stories.getOrNull(group.initialStoryIndex)?.let { initialStory ->
+                                    viewModel.markStoryViewed(initialStory.storyId)
+                                }
                             },
                             onOpenEditStatus = { showEditStatusDialog = true },
                             onOpenFriendsTab = {

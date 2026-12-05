@@ -298,4 +298,23 @@ class CallReliabilityTest {
         assertTrue(vm.uiState.value.errorMessage?.contains("ended or expired") == true)
         assertNull(vm.uiState.value.callSession)
     }
+
+    @Test
+    fun toggleSpeaker_updatesStateAndRoutesAudioSafelyOnApi35() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val fake = FakeCallDataSource(currentUid = "uid_me")
+        val vm = CallViewModel(
+            application = app,
+            repository = fake,
+            ioDispatcher = dispatcher
+        )
+
+        val initialSpeaker = vm.uiState.value.isSpeakerOn
+        vm.toggleSpeaker()
+        assertEquals(!initialSpeaker, vm.uiState.value.isSpeakerOn)
+
+        vm.toggleSpeaker()
+        assertEquals(initialSpeaker, vm.uiState.value.isSpeakerOn)
+    }
 }

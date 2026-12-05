@@ -12,6 +12,7 @@ import com.example.call.CallRingtonePreset
 import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.chat.MessageFontSizeOption
 import com.example.ui.chat.MessageTextColorPreset
+import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -97,7 +98,7 @@ class AppPreferencesStore(private val context: Context) {
             }
             val cleanName = config.customAudioDisplayName?.trim()?.takeIf { it.isNotBlank() }
             if (cleanName != null) {
-                prefs[KEY_RINGTONE_CUSTOM_NAME] = cleanName.take(80)
+                prefs[KEY_RINGTONE_CUSTOM_NAME] = SogoEmojiTextHelper.safeTruncate(cleanName, 80)
             } else {
                 prefs.remove(KEY_RINGTONE_CUSTOM_NAME)
             }
