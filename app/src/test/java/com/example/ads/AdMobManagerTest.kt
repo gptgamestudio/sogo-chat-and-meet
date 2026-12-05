@@ -1,19 +1,30 @@
 package com.example.ads
 
+import android.app.Activity
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.example.R
+import com.example.ui.theme.SogoChatTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AdMobManagerTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
 
     @Test
     fun stringsXml_containsConfiguredLiveProductionAdMobAppIdAndUnitIds() {
@@ -87,6 +98,21 @@ class AdMobManagerTest {
     }
 
     @Test
+    fun isCachedAdFresh_andCanPresentInActivity_preventStaleOrDestroyedCrashes() {
+        val now = 10_000_000L
+        assertFalse(AdMobConfig.isCachedAdFresh(0L, now))
+        assertTrue(AdMobConfig.isCachedAdFresh(now - 60_000L, now))
+        assertFalse(AdMobConfig.isCachedAdFresh(now - AdMobConfig.MAX_AD_CACHE_AGE_MS, now))
+
+        assertFalse(AdMobConfig.canPresentInActivity(null))
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start().resume()
+        val activity = controller.get()
+        assertTrue(AdMobConfig.canPresentInActivity(activity))
+        activity.finish()
+        assertFalse(AdMobConfig.canPresentInActivity(activity))
+    }
+
+    @Test
     fun showInterstitialIfEligible_alwaysInvokesCallbackWhenNotLoadedOrNoActivity() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         var now = 1_000_000L
@@ -125,5 +151,34 @@ class AdMobManagerTest {
         val manager = AdMobManager(context)
         assertEquals(AdMobConfig.PROD_BANNER_UNIT_ID, manager.bannerUnitId)
         assertTrue(manager.bannerUnitId.startsWith("ca-app-pub-9786472984542330/"))
+    }
+
+    @Test
+    fun movableBottomAdBanner_survivesHideAndShowTransitionsWithoutCrashing() {
+        var hidden by mutableStateOf(false)
+        var sdkReady by mutableStateOf(false)
+        var consentReady by mutableStateOf(false)
+
+        composeTestRule.setContent {
+            SogoChatTheme(darkTheme = true) {
+                MovableBottomAdBanner(
+                    bannerUnitId = AdMobConfig.PROD_BANNER_UNIT_ID,
+                    isSdkReady = sdkReady,
+                    canRequestAds = consentReady,
+                    isHidden = hidden
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        sdkReady = true
+        consentReady = true
+        composeTestRule.waitForIdle()
+
+        hidden = true
+        composeTestRule.waitForIdle()
+
+        hidden = false
+        composeTestRule.waitForIdle()
     }
 }

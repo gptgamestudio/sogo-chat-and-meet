@@ -567,6 +567,8 @@ fun TwoDestinationNavigator(
     }
     val isAdSdkInitialized by (adMobManager?.isSdkInitialized?.collectAsState()
         ?: remember { mutableStateOf(false) })
+    val canRequestAds by (adMobManager?.canRequestAds?.collectAsState()
+        ?: remember { mutableStateOf(false) })
     val adStatusMessage by (adMobManager?.adStatusMessage?.collectAsState()
         ?: remember { mutableStateOf(null) })
     val rewardCredits by (adMobManager?.rewardCredits?.collectAsState()
@@ -584,7 +586,7 @@ fun TwoDestinationNavigator(
                     dashboardViewModel.setPresence(true)
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    adMobManager?.ensureAdsLoaded()
+                    adMobManager?.ensureAdsLoaded(activity)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     dashboardViewModel.setPresence(false)
@@ -923,10 +925,12 @@ fun TwoDestinationNavigator(
             }
         }
 
-        if (adMobManager != null && callUiState.phase == CallPhase.IDLE) {
+        if (adMobManager != null) {
             MovableBottomAdBanner(
                 bannerUnitId = adMobManager.bannerUnitId,
                 isSdkReady = isAdSdkInitialized,
+                canRequestAds = canRequestAds,
+                isHidden = callUiState.phase != CallPhase.IDLE,
                 defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 76.dp else 0.dp
             )
         }

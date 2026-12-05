@@ -4,7 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
-import com.example.BuildConfig
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.example.R
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
@@ -18,6 +19,7 @@ import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +44,7 @@ object AdMobConfig {
 
     const val MIN_SESSION_WARMUP_MS = 20_000L
     const val MIN_INTERSTITIAL_INTERVAL_MS = 90_000L
+    const val MAX_AD_CACHE_AGE_MS = 55 * 60 * 1000L
 
     fun resolveUnitIds(context: Context): AdUnitIds {
         return AdUnitIds(
@@ -70,6 +73,20 @@ object AdMobConfig {
         return true
     }
 
+    fun isCachedAdFresh(loadedAtMs: Long, nowMs: Long): Boolean {
+        if (loadedAtMs <= 0L) return false
+        val ageMs = nowMs - loadedAtMs
+        return ageMs in 0L until MAX_AD_CACHE_AGE_MS
+    }
+
+    fun canPresentInActivity(activity: Activity?): Boolean {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return false
+        if (activity is LifecycleOwner) {
+            return activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        return true
+    }
+
     fun clampBannerOffsetY(rawOffsetY: Float, maxDragUpPx: Float): Float {
         val upperLimit = if (maxDragUpPx > 0f) 0f else maxDragUpPx
         return rawOffsetY.coerceIn(upperLimit, 0f)
@@ -83,19 +100,22 @@ class AdMobManager(
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val unitIds: AdUnitIds = AdMobConfig.resolveUnitIds(appContext)
     val bannerUnitId: String get() = unitIds.bannerId
 
     private val sessionStartMs: Long = clockMs()
     private var lastInterstitialShownMs: Long = 0L
     private var preferPrimaryInterstitial: Boolean = true
+
     @Volatile
     private var isInitializeRequested: Boolean = false
 
     private var primaryInterstitial: InterstitialAd? = null
     private var secondaryInterstitial: InterstitialAd? = null
     private var rewardedAd: RewardedAd? = null
+    private var primaryLoadedAtMs: Long = 0L
+    private var secondaryLoadedAtMs: Long = 0L
+    private var rewardedLoadedAtMs: Long = 0L
 
     private var isLoadingPrimaryInterstitial = false
     private var isLoadingSecondaryInterstitial = false
@@ -103,9 +123,15 @@ class AdMobManager(
     private var primaryRetryCount = 0
     private var secondaryRetryCount = 0
     private var rewardedRetryCount = 0
+    private var primaryRetryJob: Job? = null
+    private var secondaryRetryJob: Job? = null
+    private var rewardedRetryJob: Job? = null
 
     private val _isSdkInitialized = MutableStateFlow(false)
     val isSdkInitialized: StateFlow<Boolean> = _isSdkInitialized.asStateFlow()
+
+    private val _canRequestAds = MutableStateFlow(false)
+    val canRequestAds: StateFlow<Boolean> = _canRequestAds.asStateFlow()
 
     private val _isPrivacyOptionsRequired = MutableStateFlow(false)
     val isPrivacyOptionsRequired: StateFlow<Boolean> = _isPrivacyOptionsRequired.asStateFlow()
@@ -125,57 +151,76 @@ class AdMobManager(
     fun initialize() {
         if (isInitializeRequested) return
         isInitializeRequested = true
-        ioScope.launch {
+        // MobileAds.initialize & setRequestConfiguration must run on the main thread;
+        // OPTIMIZE_INITIALIZATION in AndroidManifest automatically offloads heavy SDK init work.
+        scope.launch {
             try {
-                // Strictly live production adult-only Mobile Ads configuration
                 val requestConfig = RequestConfiguration.Builder()
                     .setTagForChildDirectedTreatment(RequestConfiguration.TAG_FOR_CHILD_DIRECTED_TREATMENT_FALSE)
                     .setTagForUnderAgeOfConsent(RequestConfiguration.TAG_FOR_UNDER_AGE_OF_CONSENT_FALSE)
                     .build()
                 MobileAds.setRequestConfiguration(requestConfig)
                 MobileAds.initialize(appContext) {
-                    _isSdkInitialized.value = true
                     scope.launch {
-                        preloadAll()
+                        _isSdkInitialized.value = true
+                        if (_canRequestAds.value) {
+                            preloadAll()
+                        }
                     }
                 }
             } catch (t: Throwable) {
+                isInitializeRequested = false
                 Log.w(TAG, "MobileAds initialization skipped (${t::class.java.simpleName})")
             }
         }
     }
 
     fun gatherConsentAndInitialize(activity: Activity) {
-        AdMobConsentController.gatherConsent(activity) { canRequestAds, privacyOptionsRequired ->
-            _isPrivacyOptionsRequired.value = privacyOptionsRequired
-            if (canRequestAds) {
-                ensureAdsLoaded()
+        if (!isInitializeRequested) {
+            initialize()
+        }
+        AdMobConsentController.gatherConsent(activity) { canRequest, privacyOptionsRequired ->
+            scope.launch {
+                _isPrivacyOptionsRequired.value = privacyOptionsRequired
+                _canRequestAds.value = canRequest
+                if (canRequest) {
+                    if (!isInitializeRequested) {
+                        initialize()
+                    } else if (_isSdkInitialized.value) {
+                        preloadAll()
+                    }
+                }
             }
         }
     }
 
     fun showPrivacyOptionsForm(activity: Activity) {
         AdMobConsentController.showPrivacyOptionsForm(activity) {
-            ensureAdsLoaded()
+            gatherConsentAndInitialize(activity)
         }
     }
 
     fun preloadAll() {
         scope.launch {
+            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            evictExpiredAdsIfNeeded()
             loadPrimaryInterstitial()
             loadSecondaryInterstitial()
             loadRewardedAd()
         }
     }
 
-    fun ensureAdsLoaded() {
+    fun ensureAdsLoaded(activity: Activity? = null) {
         scope.launch {
             primaryRetryCount = 0
             secondaryRetryCount = 0
             rewardedRetryCount = 0
             if (!isInitializeRequested) {
                 initialize()
-            } else {
+            }
+            if (!_canRequestAds.value && activity != null && AdMobConfig.canPresentInActivity(activity)) {
+                gatherConsentAndInitialize(activity)
+            } else if (_isSdkInitialized.value && _canRequestAds.value) {
                 preloadAll()
             }
         }
@@ -195,13 +240,39 @@ class AdMobManager(
         _adStatusMessage.value = null
     }
 
+    private fun evictExpiredAdsIfNeeded() {
+        val now = clockMs()
+        if (primaryInterstitial != null && !AdMobConfig.isCachedAdFresh(primaryLoadedAtMs, now)) {
+            primaryInterstitial = null
+            primaryLoadedAtMs = 0L
+        }
+        if (secondaryInterstitial != null && !AdMobConfig.isCachedAdFresh(secondaryLoadedAtMs, now)) {
+            secondaryInterstitial = null
+            secondaryLoadedAtMs = 0L
+        }
+        if (rewardedAd != null && !AdMobConfig.isCachedAdFresh(rewardedLoadedAtMs, now)) {
+            rewardedAd = null
+            rewardedLoadedAtMs = 0L
+            _isRewardedReady.value = false
+        }
+        updateInterstitialReadyFlag()
+    }
+
     private fun updateInterstitialReadyFlag() {
         _isInterstitialReady.value = primaryInterstitial != null || secondaryInterstitial != null
     }
 
     fun loadPrimaryInterstitial() {
         scope.launch {
-            if (primaryInterstitial != null || isLoadingPrimaryInterstitial) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (primaryInterstitial != null && AdMobConfig.isCachedAdFresh(primaryLoadedAtMs, clockMs())) {
+                return@launch
+            }
+            if (isLoadingPrimaryInterstitial) return@launch
+            primaryInterstitial = null
+            primaryLoadedAtMs = 0L
+            updateInterstitialReadyFlag()
+            primaryRetryJob?.cancel()
             isLoadingPrimaryInterstitial = true
             try {
                 InterstitialAd.load(
@@ -210,23 +281,30 @@ class AdMobManager(
                     AdRequest.Builder().build(),
                     object : InterstitialAdLoadCallback() {
                         override fun onAdLoaded(ad: InterstitialAd) {
-                            isLoadingPrimaryInterstitial = false
-                            primaryRetryCount = 0
-                            primaryInterstitial = ad
-                            updateInterstitialReadyFlag()
+                            scope.launch {
+                                isLoadingPrimaryInterstitial = false
+                                primaryRetryCount = 0
+                                primaryInterstitial = ad
+                                primaryLoadedAtMs = clockMs()
+                                updateInterstitialReadyFlag()
+                            }
                         }
 
                         override fun onAdFailedToLoad(error: LoadAdError) {
-                            isLoadingPrimaryInterstitial = false
-                            primaryInterstitial = null
-                            updateInterstitialReadyFlag()
-                            Log.d(TAG, "Primary interstitial failed to load: code=${error.code}")
-                            if (primaryRetryCount < MAX_LOAD_RETRIES) {
-                                primaryRetryCount++
-                                val backoffMs = RETRY_DELAY_MS * primaryRetryCount
-                                scope.launch {
-                                    delay(backoffMs)
-                                    loadPrimaryInterstitial()
+                            scope.launch {
+                                isLoadingPrimaryInterstitial = false
+                                primaryInterstitial = null
+                                primaryLoadedAtMs = 0L
+                                updateInterstitialReadyFlag()
+                                Log.d(TAG, "Primary interstitial failed to load: code=${error.code}")
+                                if (primaryRetryCount < MAX_LOAD_RETRIES) {
+                                    primaryRetryCount++
+                                    val backoffMs = RETRY_DELAY_MS * primaryRetryCount
+                                    primaryRetryJob?.cancel()
+                                    primaryRetryJob = scope.launch {
+                                        delay(backoffMs)
+                                        loadPrimaryInterstitial()
+                                    }
                                 }
                             }
                         }
@@ -241,7 +319,15 @@ class AdMobManager(
 
     fun loadSecondaryInterstitial() {
         scope.launch {
-            if (secondaryInterstitial != null || isLoadingSecondaryInterstitial) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (secondaryInterstitial != null && AdMobConfig.isCachedAdFresh(secondaryLoadedAtMs, clockMs())) {
+                return@launch
+            }
+            if (isLoadingSecondaryInterstitial) return@launch
+            secondaryInterstitial = null
+            secondaryLoadedAtMs = 0L
+            updateInterstitialReadyFlag()
+            secondaryRetryJob?.cancel()
             isLoadingSecondaryInterstitial = true
             try {
                 InterstitialAd.load(
@@ -250,23 +336,30 @@ class AdMobManager(
                     AdRequest.Builder().build(),
                     object : InterstitialAdLoadCallback() {
                         override fun onAdLoaded(ad: InterstitialAd) {
-                            isLoadingSecondaryInterstitial = false
-                            secondaryRetryCount = 0
-                            secondaryInterstitial = ad
-                            updateInterstitialReadyFlag()
+                            scope.launch {
+                                isLoadingSecondaryInterstitial = false
+                                secondaryRetryCount = 0
+                                secondaryInterstitial = ad
+                                secondaryLoadedAtMs = clockMs()
+                                updateInterstitialReadyFlag()
+                            }
                         }
 
                         override fun onAdFailedToLoad(error: LoadAdError) {
-                            isLoadingSecondaryInterstitial = false
-                            secondaryInterstitial = null
-                            updateInterstitialReadyFlag()
-                            Log.d(TAG, "Secondary interstitial failed to load: code=${error.code}")
-                            if (secondaryRetryCount < MAX_LOAD_RETRIES) {
-                                secondaryRetryCount++
-                                val backoffMs = RETRY_DELAY_MS * secondaryRetryCount
-                                scope.launch {
-                                    delay(backoffMs)
-                                    loadSecondaryInterstitial()
+                            scope.launch {
+                                isLoadingSecondaryInterstitial = false
+                                secondaryInterstitial = null
+                                secondaryLoadedAtMs = 0L
+                                updateInterstitialReadyFlag()
+                                Log.d(TAG, "Secondary interstitial failed to load: code=${error.code}")
+                                if (secondaryRetryCount < MAX_LOAD_RETRIES) {
+                                    secondaryRetryCount++
+                                    val backoffMs = RETRY_DELAY_MS * secondaryRetryCount
+                                    secondaryRetryJob?.cancel()
+                                    secondaryRetryJob = scope.launch {
+                                        delay(backoffMs)
+                                        loadSecondaryInterstitial()
+                                    }
                                 }
                             }
                         }
@@ -281,7 +374,15 @@ class AdMobManager(
 
     fun loadRewardedAd() {
         scope.launch {
-            if (rewardedAd != null || isLoadingRewarded) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (rewardedAd != null && AdMobConfig.isCachedAdFresh(rewardedLoadedAtMs, clockMs())) {
+                return@launch
+            }
+            if (isLoadingRewarded) return@launch
+            rewardedAd = null
+            rewardedLoadedAtMs = 0L
+            _isRewardedReady.value = false
+            rewardedRetryJob?.cancel()
             isLoadingRewarded = true
             try {
                 RewardedAd.load(
@@ -290,23 +391,30 @@ class AdMobManager(
                     AdRequest.Builder().build(),
                     object : RewardedAdLoadCallback() {
                         override fun onAdLoaded(ad: RewardedAd) {
-                            isLoadingRewarded = false
-                            rewardedRetryCount = 0
-                            rewardedAd = ad
-                            _isRewardedReady.value = true
+                            scope.launch {
+                                isLoadingRewarded = false
+                                rewardedRetryCount = 0
+                                rewardedAd = ad
+                                rewardedLoadedAtMs = clockMs()
+                                _isRewardedReady.value = true
+                            }
                         }
 
                         override fun onAdFailedToLoad(error: LoadAdError) {
-                            isLoadingRewarded = false
-                            rewardedAd = null
-                            _isRewardedReady.value = false
-                            Log.d(TAG, "Rewarded ad failed to load: code=${error.code}")
-                            if (rewardedRetryCount < MAX_LOAD_RETRIES) {
-                                rewardedRetryCount++
-                                val backoffMs = RETRY_DELAY_MS * rewardedRetryCount
-                                scope.launch {
-                                    delay(backoffMs)
-                                    loadRewardedAd()
+                            scope.launch {
+                                isLoadingRewarded = false
+                                rewardedAd = null
+                                rewardedLoadedAtMs = 0L
+                                _isRewardedReady.value = false
+                                Log.d(TAG, "Rewarded ad failed to load: code=${error.code}")
+                                if (rewardedRetryCount < MAX_LOAD_RETRIES) {
+                                    rewardedRetryCount++
+                                    val backoffMs = RETRY_DELAY_MS * rewardedRetryCount
+                                    rewardedRetryJob?.cancel()
+                                    rewardedRetryJob = scope.launch {
+                                        delay(backoffMs)
+                                        loadRewardedAd()
+                                    }
                                 }
                             }
                         }
@@ -325,14 +433,14 @@ class AdMobManager(
      */
     fun showInterstitialIfEligible(activity: Activity?, onCompleted: () -> Unit) {
         val now = clockMs()
-        if (activity == null ||
-            activity.isFinishing ||
-            activity.isDestroyed ||
+        if (!AdMobConfig.canPresentInActivity(activity) ||
             !AdMobConfig.canShowInterstitial(sessionStartMs, lastInterstitialShownMs, now)
         ) {
             onCompleted()
             return
         }
+
+        evictExpiredAdsIfNeeded()
 
         val usePrimary = when {
             preferPrimaryInterstitial && primaryInterstitial != null -> true
@@ -347,7 +455,8 @@ class AdMobManager(
         }
 
         val selectedAd = if (usePrimary) primaryInterstitial else secondaryInterstitial
-        if (selectedAd == null) {
+        val targetActivity = activity
+        if (selectedAd == null || targetActivity == null) {
             preloadAll()
             onCompleted()
             return
@@ -355,8 +464,10 @@ class AdMobManager(
 
         if (usePrimary) {
             primaryInterstitial = null
+            primaryLoadedAtMs = 0L
         } else {
             secondaryInterstitial = null
+            secondaryLoadedAtMs = 0L
         }
         updateInterstitialReadyFlag()
         preferPrimaryInterstitial = !usePrimary
@@ -382,12 +493,19 @@ class AdMobManager(
             }
         }
 
-        try {
-            selectedAd.show(activity)
-        } catch (t: Throwable) {
-            Log.w(TAG, "Interstitial show error (${t::class.java.simpleName})")
-            if (usePrimary) loadPrimaryInterstitial() else loadSecondaryInterstitial()
-            deliverOnce()
+        scope.launch {
+            if (!AdMobConfig.canPresentInActivity(targetActivity)) {
+                if (usePrimary) loadPrimaryInterstitial() else loadSecondaryInterstitial()
+                deliverOnce()
+                return@launch
+            }
+            try {
+                selectedAd.show(targetActivity)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Interstitial show error (${t::class.java.simpleName})")
+                if (usePrimary) loadPrimaryInterstitial() else loadSecondaryInterstitial()
+                deliverOnce()
+            }
         }
     }
 
@@ -395,15 +513,18 @@ class AdMobManager(
      * Shows the user-initiated Rewarded Ad ("Support SOGO CHAT") and grants the configured reward.
      */
     fun showRewardedAd(activity: Activity?, onRewardEarned: (Int) -> Unit = {}) {
+        evictExpiredAdsIfNeeded()
         val ad = rewardedAd
-        if (activity == null || activity.isFinishing || activity.isDestroyed || ad == null) {
+        if (!AdMobConfig.canPresentInActivity(activity) || ad == null) {
             rewardedRetryCount = 0
             loadRewardedAd()
             _adStatusMessage.value = "Ad is still preparing. Please try again in a few seconds."
             return
         }
+        val targetActivity = activity ?: return
 
         rewardedAd = null
+        rewardedLoadedAtMs = 0L
         _isRewardedReady.value = false
 
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
@@ -417,19 +538,26 @@ class AdMobManager(
             }
         }
 
-        try {
-            ad.show(activity) { rewardItem ->
-                val earned = rewardItem.amount.coerceAtLeast(1)
-                val updated = _rewardCredits.value + earned
-                _rewardCredits.value = updated
-                prefs.edit().putInt(KEY_REWARD_CREDITS, updated).apply()
-                _adStatusMessage.value = "Thank you for supporting SOGO CHAT! +$earned ⭐ earned (use it to Boost Profile!)."
-                onRewardEarned(earned)
+        scope.launch {
+            if (!AdMobConfig.canPresentInActivity(targetActivity)) {
+                _adStatusMessage.value = "Could not display rewarded ad right now."
+                loadRewardedAd()
+                return@launch
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Rewarded ad show error (${t::class.java.simpleName})")
-            _adStatusMessage.value = "Could not display rewarded ad right now."
-            loadRewardedAd()
+            try {
+                ad.show(targetActivity) { rewardItem ->
+                    val earned = rewardItem.amount.coerceAtLeast(1)
+                    val updated = _rewardCredits.value + earned
+                    _rewardCredits.value = updated
+                    prefs.edit().putInt(KEY_REWARD_CREDITS, updated).apply()
+                    _adStatusMessage.value = "Thank you for supporting SOGO CHAT! +$earned ⭐ earned (use it to Boost Profile!)."
+                    onRewardEarned(earned)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Rewarded ad show error (${t::class.java.simpleName})")
+                _adStatusMessage.value = "Could not display rewarded ad right now."
+                loadRewardedAd()
+            }
         }
     }
 
@@ -437,7 +565,7 @@ class AdMobManager(
         private const val TAG = "AdMobManager"
         private const val PREFS_NAME = "sogo_admob_prefs"
         private const val KEY_REWARD_CREDITS = "reward_credits"
-        private const val MAX_LOAD_RETRIES = 3
+        private const val MAX_LOAD_RETRIES = 4
         private const val RETRY_DELAY_MS = 15_000L
     }
 }

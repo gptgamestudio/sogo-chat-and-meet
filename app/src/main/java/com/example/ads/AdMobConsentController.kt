@@ -26,14 +26,23 @@ object AdMobConsentController {
             onConsentStateUpdated(true, false)
         }.getOrNull() ?: return
 
+        var lastDeliveredState: Pair<Boolean, Boolean>? = null
+        fun deliverIfChanged(canRequest: Boolean, privacyRequired: Boolean) {
+            val next = canRequest to privacyRequired
+            if (lastDeliveredState != next) {
+                lastDeliveredState = next
+                onConsentStateUpdated(canRequest, privacyRequired)
+            }
+        }
+
         val params = ConsentRequestParameters.Builder()
             .setTagForUnderAgeOfConsent(false)
             .build()
 
         if (consentInformation.canRequestAds()) {
-            onConsentStateUpdated(
-                true,
-                consentInformation.privacyOptionsRequirementStatus ==
+            deliverIfChanged(
+                canRequest = true,
+                privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                     ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
             )
         }
@@ -43,38 +52,46 @@ object AdMobConsentController {
                 activity,
                 params,
                 {
+                    if (activity.isFinishing || activity.isDestroyed) return@requestConsentInfoUpdate
                     if (consentInformation.canRequestAds()) {
-                        onConsentStateUpdated(
-                            true,
-                            consentInformation.privacyOptionsRequirementStatus ==
+                        deliverIfChanged(
+                            canRequest = true,
+                            privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                                 ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
                         )
                     }
-                    if (!activity.isFinishing && !activity.isDestroyed) {
+                    runCatching {
                         UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { formError ->
                             if (formError != null) {
                                 Log.w(TAG, "UMP consent form notice ${formError.errorCode}: ${formError.message}")
                             }
-                            onConsentStateUpdated(
-                                consentInformation.canRequestAds(),
-                                consentInformation.privacyOptionsRequirementStatus ==
+                            deliverIfChanged(
+                                canRequest = consentInformation.canRequestAds(),
+                                privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                                     ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
                             )
                         }
+                    }.onFailure { t ->
+                        Log.w(TAG, "UMP consent form load skipped (${t::class.java.simpleName})")
+                        deliverIfChanged(
+                            canRequest = consentInformation.canRequestAds(),
+                            privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
+                                ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+                        )
                     }
                 },
                 { requestError ->
                     Log.w(TAG, "UMP consent info error ${requestError.errorCode}: ${requestError.message}")
-                    onConsentStateUpdated(
-                        consentInformation.canRequestAds(),
-                        consentInformation.privacyOptionsRequirementStatus ==
+                    deliverIfChanged(
+                        canRequest = consentInformation.canRequestAds(),
+                        privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                             ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
                     )
                 }
             )
         }.onFailure { t ->
             Log.w(TAG, "UMP consent request skipped (${t::class.java.simpleName})")
-            onConsentStateUpdated(consentInformation.canRequestAds(), false)
+            deliverIfChanged(consentInformation.canRequestAds(), false)
         }
     }
 
