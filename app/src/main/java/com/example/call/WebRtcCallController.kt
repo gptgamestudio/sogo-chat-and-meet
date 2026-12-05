@@ -6,10 +6,8 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -34,6 +32,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera1Enumerator
@@ -49,6 +48,7 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RTCStatsReport
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
@@ -92,7 +92,11 @@ data class ActiveCallUiState(
     val iceGatheringState: String = "",
     val iceConnectionState: String = "",
     val peerConnectionState: String = "",
-    val gatheredCandidatesCount: Int = 0
+    val gatheredCandidatesCount: Int = 0,
+    val connectionTier: ConnectionQualityTier = ConnectionQualityTier.GOOD,
+    val deviceNetwork: DeviceNetworkSnapshot = DeviceNetworkSnapshot(),
+    val mediaStats: CallMediaStatsSnapshot = CallMediaStatsSnapshot(),
+    val isNetworkHandoffInProgress: Boolean = false
 )
 
 class CallViewModel(
@@ -127,15 +131,20 @@ class CallViewModel(
     private var ringTimeoutJob: Job? = null
     private var connectingTimeoutJob: Job? = null
     private var timerJob: Job? = null
+    private var statsPollingJob: Job? = null
     private var endedResetJob: Job? = null
 
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var smartConnectionMonitor: SmartConnectionMonitor? = null
+    private val statsTracker = WebRtcStatsTracker()
+    private var adaptiveVideoState = AdaptiveVideoDecisionState()
+    private var activeIceConfig: ResolvedIceConfiguration? = null
+    private var lastIceRefreshElapsedMs: Long = 0L
+    private var iceRefreshAttempts: Int = 0
 
     private val processedCandidateIds = Collections.synchronizedSet(mutableSetOf<String>())
     private val pendingRemoteCandidates = Collections.synchronizedList(mutableListOf<IceCandidate>())
     private val dismissedCallIds = Collections.synchronizedSet(mutableSetOf<String>())
     private val isStartingCall = AtomicBoolean(false)
-    private val activeNetworks = Collections.synchronizedSet(mutableSetOf<Network>())
 
     @Volatile
     private var isRemoteDescriptionSet = false
@@ -830,65 +839,103 @@ class CallViewModel(
     }
 
     private fun registerNetworkCallback() {
-        if (networkCallback != null) return
-        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                activeNetworks.add(network)
-                handleNetworkAvailabilityChanged(isAvailable = true)
+        if (smartConnectionMonitor != null) return
+        val monitor = SmartConnectionMonitor(
+            context = getApplication(),
+            scope = viewModelScope,
+            onNetworkAvailabilityChanged = { snapshot ->
+                handleDeviceNetworkSnapshotChanged(snapshot)
+            },
+            onValidatedNetworkHandoff = { snapshot ->
+                handleValidatedNetworkHandoff(snapshot)
             }
-
-            override fun onLost(network: Network) {
-                activeNetworks.remove(network)
-                if (activeNetworks.isEmpty()) {
-                    handleNetworkAvailabilityChanged(isAvailable = false)
-                }
-            }
-        }
-        runCatching {
-            cm.registerDefaultNetworkCallback(callback)
-            networkCallback = callback
-        }.onFailure {
-            Log.w(TAG, "Could not register network callback: ${it.message}")
-        }
+        )
+        smartConnectionMonitor = monitor
+        monitor.start()
     }
 
     private fun unregisterNetworkCallback() {
-        val callback = networkCallback ?: return
-        networkCallback = null
-        activeNetworks.clear()
-        runCatching {
-            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            cm?.unregisterNetworkCallback(callback)
-        }
+        smartConnectionMonitor?.stop()
+        smartConnectionMonitor = null
     }
 
     internal fun handleNetworkAvailabilityChanged(isAvailable: Boolean) {
+        val currentTransport = _uiState.value.deviceNetwork.transportType.takeIf {
+            it != NetworkTransportType.NONE
+        } ?: NetworkTransportType.WIFI
+        val snapshot = if (isAvailable) {
+            DeviceNetworkSnapshot(
+                isNetworkAvailable = true,
+                hasValidatedInternet = true,
+                transportType = currentTransport
+            )
+        } else {
+            DeviceNetworkSnapshot(
+                isNetworkAvailable = false,
+                hasValidatedInternet = false,
+                transportType = NetworkTransportType.NONE
+            )
+        }
+        handleDeviceNetworkSnapshotChanged(snapshot)
+    }
+
+    internal fun handleDeviceNetworkSnapshotChanged(snapshot: DeviceNetworkSnapshot) {
         val callId = activeCallId ?: return
         val currentPhase = _uiState.value.phase
         if (currentPhase == CallPhase.IDLE || currentPhase == CallPhase.ENDED) return
 
-        if (isAvailable) {
+        if (snapshot.isOnlineWithInternet) {
             iceReconnectJob?.cancel()
             iceReconnectJob = null
             _uiState.update { state ->
-                val restoredIceLabel = if (state.hasTurnConfigured) "STUN + TURN Relay" else "STUN P2P"
-                val restoredStatus = if (state.phase == CallPhase.CONNECTED) {
+                val (tier, note) = ConnectionQualityEvaluator.classifyConnectionQuality(
+                    deviceNetwork = snapshot,
+                    rttMs = state.mediaStats.rttMs,
+                    jitterMs = state.mediaStats.jitterMs,
+                    packetLossPercent = state.mediaStats.packetLossPercent,
+                    iceConnectionState = state.iceConnectionState,
+                    hasMeasuredMediaStats = state.mediaStats.hasMeasuredMediaStats
+                )
+                val restoredIceLabel = buildIceStatusLabel(state, snapshot, tier)
+                val restoredStatus = if (state.phase == CallPhase.CONNECTED &&
+                    (state.statusLabel.contains("Network lost", ignoreCase = true) ||
+                        state.statusLabel.contains("Reconnecting", ignoreCase = true))
+                ) {
                     "Connected • Free P2P Call"
                 } else {
                     state.statusLabel
                 }
                 state.copy(
                     statusLabel = restoredStatus,
-                    iceStatusLabel = restoredIceLabel
+                    iceStatusLabel = restoredIceLabel,
+                    deviceNetwork = snapshot,
+                    connectionTier = tier,
+                    mediaStats = state.mediaStats.copy(
+                        mediaQualityTier = tier,
+                        mediaQualityNote = note
+                    )
                 )
             }
         } else {
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                val (_, note) = ConnectionQualityEvaluator.classifyConnectionQuality(
+                    deviceNetwork = snapshot,
+                    rttMs = state.mediaStats.rttMs,
+                    jitterMs = state.mediaStats.jitterMs,
+                    packetLossPercent = state.mediaStats.packetLossPercent,
+                    iceConnectionState = state.iceConnectionState,
+                    hasMeasuredMediaStats = state.mediaStats.hasMeasuredMediaStats
+                )
+                state.copy(
                     statusLabel = "Network lost — waiting to reconnect...",
-                    iceStatusLabel = "Offline — Waiting for Network"
+                    iceStatusLabel = "No Internet — Waiting for Network",
+                    deviceNetwork = snapshot,
+                    connectionTier = ConnectionQualityTier.NO_INTERNET,
+                    isNetworkHandoffInProgress = false,
+                    mediaStats = state.mediaStats.copy(
+                        mediaQualityTier = ConnectionQualityTier.NO_INTERNET,
+                        mediaQualityNote = note
+                    )
                 )
             }
             scheduleIceReconnectTimeout(
@@ -896,6 +943,58 @@ class CallViewModel(
                 errorNotice = "Call ended: device lost internet connectivity."
             )
         }
+    }
+
+    internal fun handleValidatedNetworkHandoff(snapshot: DeviceNetworkSnapshot) {
+        val currentPhase = _uiState.value.phase
+        if (activeCallId == null || currentPhase == CallPhase.IDLE || currentPhase == CallPhase.ENDED) return
+        if (!snapshot.isOnlineWithInternet) return
+
+        Log.i(TAG, "Validated network handoff detected -> ${snapshot.transportType.label}")
+        _uiState.update { state ->
+            state.copy(
+                deviceNetwork = snapshot,
+                isNetworkHandoffInProgress = true,
+                iceStatusLabel = "Switching to ${snapshot.transportType.label}..."
+            )
+        }
+        triggerSafeIceRefresh(reason = "network_handoff")
+    }
+
+    internal fun triggerSafeIceRefresh(
+        reason: String,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        val state = _uiState.value
+        if (activeCallId == null || state.phase == CallPhase.IDLE || state.phase == CallPhase.ENDED) return false
+        if (!state.deviceNetwork.isOnlineWithInternet) return false
+        if (iceRefreshAttempts >= MAX_ICE_REFRESH_ATTEMPTS) return false
+        if (lastIceRefreshElapsedMs != 0L && (nowElapsedMs - lastIceRefreshElapsedMs) < ICE_REFRESH_COOLDOWN_MS) {
+            return false
+        }
+
+        lastIceRefreshElapsedMs = nowElapsedMs
+        iceRefreshAttempts += 1
+
+        val pc = peerConnection ?: return true
+        val config = activeIceConfig
+        if (config != null) {
+            runCatching {
+                pc.setConfiguration(IceServerConfig.buildRtcConfiguration(config))
+            }.onFailure {
+                Log.w(TAG, "ICE setConfiguration refresh failed ($reason): ${it.message}")
+            }
+        }
+        val iceState = runCatching { pc.iceConnectionState() }.getOrNull()
+        if (iceState == PeerConnection.IceConnectionState.DISCONNECTED ||
+            iceState == PeerConnection.IceConnectionState.FAILED
+        ) {
+            // Note: restartIce() flags libwebrtc ICE transport recovery; continual candidate gathering
+            // trickles candidates across existing call_sessions/{callId}/candidates rules without
+            // breaking immutable offerSdp/answerSdp rules.
+            runCatching { pc.restartIce() }
+        }
+        return true
     }
 
     internal fun handleIceConnectionStateChanged(newState: PeerConnection.IceConnectionState?) {
@@ -920,14 +1019,31 @@ class CallViewModel(
                 ringTimeoutJob = null
                 connectingTimeoutJob?.cancel()
                 connectingTimeoutJob = null
+                iceRefreshAttempts = 0
                 viewModelScope.launch {
                     startCallTimerIfNeeded()
+                    startStatsPollingIfNeeded()
                     _uiState.update { state ->
                         if (state.phase != CallPhase.IDLE && state.phase != CallPhase.ENDED) {
+                            val (tier, note) = ConnectionQualityEvaluator.classifyConnectionQuality(
+                                deviceNetwork = state.deviceNetwork,
+                                rttMs = state.mediaStats.rttMs,
+                                jitterMs = state.mediaStats.jitterMs,
+                                packetLossPercent = state.mediaStats.packetLossPercent,
+                                iceConnectionState = newState.name,
+                                hasMeasuredMediaStats = state.mediaStats.hasMeasuredMediaStats
+                            )
                             state.copy(
                                 phase = CallPhase.CONNECTED,
                                 statusLabel = "Connected • Free P2P Call",
-                                iceStatusLabel = if (state.hasTurnConfigured) "STUN + TURN Relay" else "STUN P2P"
+                                isNetworkHandoffInProgress = false,
+                                connectionTier = tier,
+                                iceStatusLabel = buildIceStatusLabel(state, state.deviceNetwork, tier),
+                                mediaStats = state.mediaStats.copy(
+                                    iceConnectionState = newState.name,
+                                    mediaQualityTier = tier,
+                                    mediaQualityNote = note
+                                )
                             )
                         } else state
                     }
@@ -942,11 +1058,36 @@ class CallViewModel(
                     "Call ended: peer network unreachable (strict NAT/Wi-Fi without TURN relay)."
                 }
                 viewModelScope.launch {
-                    _uiState.update {
-                        it.copy(
-                            statusLabel = "Reconnecting network...",
-                            iceStatusLabel = "Reconnecting ICE..."
+                    _uiState.update { state ->
+                        val (tier, note) = ConnectionQualityEvaluator.classifyConnectionQuality(
+                            deviceNetwork = state.deviceNetwork,
+                            rttMs = state.mediaStats.rttMs,
+                            jitterMs = state.mediaStats.jitterMs,
+                            packetLossPercent = state.mediaStats.packetLossPercent,
+                            iceConnectionState = newState.name,
+                            hasMeasuredMediaStats = state.mediaStats.hasMeasuredMediaStats
                         )
+                        state.copy(
+                            statusLabel = if (state.deviceNetwork.isOnlineWithInternet) {
+                                "Reconnecting network..."
+                            } else {
+                                "Network lost — waiting to reconnect..."
+                            },
+                            iceStatusLabel = if (state.deviceNetwork.isOnlineWithInternet) {
+                                "Reconnecting ICE..."
+                            } else {
+                                "No Internet — Waiting for Network"
+                            },
+                            connectionTier = tier,
+                            mediaStats = state.mediaStats.copy(
+                                iceConnectionState = newState.name,
+                                mediaQualityTier = tier,
+                                mediaQualityNote = note
+                            )
+                        )
+                    }
+                    if (_uiState.value.deviceNetwork.isOnlineWithInternet) {
+                        triggerSafeIceRefresh(reason = "ice_${newState.name.lowercase()}")
                     }
                 }
                 scheduleIceReconnectTimeout(callId = callId, errorNotice = hint)
@@ -955,10 +1096,112 @@ class CallViewModel(
             PeerConnection.IceConnectionState.CLOSED -> {
                 iceReconnectJob?.cancel()
                 iceReconnectJob = null
+                statsPollingJob?.cancel()
+                statsPollingJob = null
             }
 
             PeerConnection.IceConnectionState.NEW -> Unit
         }
+    }
+
+    private fun startStatsPollingIfNeeded() {
+        if (statsPollingJob?.isActive == true) return
+        statsPollingJob = viewModelScope.launch {
+            while (true) {
+                val state = _uiState.value
+                val pc = peerConnection
+                if (activeCallId == null || pc == null ||
+                    (state.phase != CallPhase.CONNECTING && state.phase != CallPhase.CONNECTED)
+                ) {
+                    break
+                }
+
+                val report = withTimeoutOrNull(1_800L) {
+                    collectPeerConnectionStats(pc)
+                }
+                if (report != null) {
+                    val latestState = _uiState.value
+                    val snapshot = statsTracker.parseReport(
+                        report = report,
+                        deviceNetwork = latestState.deviceNetwork,
+                        iceConnectionState = latestState.iceConnectionState.ifBlank {
+                            runCatching { pc.iceConnectionState().name }.getOrDefault("")
+                        },
+                        adaptiveVideoProfile = adaptiveVideoState.currentProfile
+                    )
+
+                    val previousProfile = adaptiveVideoState.currentProfile
+                    val nextAdaptive = if (latestState.callType == "VIDEO" && latestState.isVideoEnabled) {
+                        ConnectionQualityEvaluator.evaluateAdaptiveVideoStep(
+                            state = adaptiveVideoState,
+                            qualityTier = snapshot.mediaQualityTier,
+                            rttMs = snapshot.rttMs,
+                            packetLossPercent = snapshot.packetLossPercent,
+                            nowMs = SystemClock.elapsedRealtime()
+                        )
+                    } else {
+                        adaptiveVideoState
+                    }
+                    adaptiveVideoState = nextAdaptive
+
+                    if (latestState.callType == "VIDEO" &&
+                        latestState.isVideoEnabled &&
+                        nextAdaptive.currentProfile != previousProfile
+                    ) {
+                        AdaptiveVideoController.applyVideoProfile(
+                            peerConnection = pc,
+                            videoCapturer = videoCapturer,
+                            profile = nextAdaptive.currentProfile,
+                            previousProfile = previousProfile
+                        )
+                    }
+
+                    val finalSnapshot = snapshot.copy(adaptiveVideoProfile = nextAdaptive.currentProfile)
+                    _uiState.update { current ->
+                        current.copy(
+                            connectionTier = finalSnapshot.mediaQualityTier,
+                            mediaStats = finalSnapshot,
+                            iceStatusLabel = buildIceStatusLabel(
+                                state = current,
+                                deviceNetwork = current.deviceNetwork,
+                                tier = finalSnapshot.mediaQualityTier,
+                                candidateSummary = finalSnapshot.selectedCandidatePairSummary
+                            )
+                        )
+                    }
+                }
+                delay(STATS_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun collectPeerConnectionStats(pc: PeerConnection): RTCStatsReport? =
+        suspendCancellableCoroutine { cont ->
+            runCatching {
+                pc.getStats { report ->
+                    if (cont.isActive) cont.resume(report)
+                }
+            }.onFailure {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+
+    private fun buildIceStatusLabel(
+        state: ActiveCallUiState,
+        deviceNetwork: DeviceNetworkSnapshot,
+        tier: ConnectionQualityTier,
+        candidateSummary: String = state.mediaStats.selectedCandidatePairSummary
+    ): String {
+        if (!deviceNetwork.isOnlineWithInternet || tier == ConnectionQualityTier.NO_INTERNET) {
+            return "No Internet — Waiting for Network"
+        }
+        if (state.isNetworkHandoffInProgress) {
+            return "Switching to ${deviceNetwork.transportType.label}..."
+        }
+        if (candidateSummary.isNotBlank()) {
+            return candidateSummary
+        }
+        return if (state.hasTurnConfigured) "STUN + TURN Relay" else "STUN P2P"
     }
 
     private fun scheduleIceReconnectTimeout(callId: String, errorNotice: String) {
@@ -1011,6 +1254,7 @@ class CallViewModel(
 
         Log.d(TAG, "Initializing PeerConnection with ICE config: ${iceConfig.redactedSummary}")
         iceConfig.diagnosticNote?.let { note -> Log.w(TAG, note) }
+        activeIceConfig = iceConfig
         val rtcConfig = IceServerConfig.buildRtcConfiguration(iceConfig)
 
         val observer = object : PeerConnection.Observer {
@@ -1088,7 +1332,13 @@ class CallViewModel(
             ?: throw IllegalStateException("PeerConnection creation failed.")
         peerConnection = pc
 
-        val audioSrc = factory.createAudioSource(MediaConstraints())
+        val audioConstraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+        }
+        val audioSrc = factory.createAudioSource(audioConstraints)
         audioSource = audioSrc
         val audioTrack = factory.createAudioTrack("ARDAMSa0", audioSrc).apply { setEnabled(true) }
         localAudioTrack = audioTrack
@@ -1103,12 +1353,31 @@ class CallViewModel(
                 val vSource = factory.createVideoSource(capturer.isScreencast)
                 videoSource = vSource
                 capturer.initialize(helper, appContext, vSource.capturerObserver)
-                runCatching { capturer.startCapture(640, 480, 24) }
+                runCatching {
+                    capturer.startCapture(
+                        AdaptiveVideoProfile.HIGH.captureWidth,
+                        AdaptiveVideoProfile.HIGH.captureHeight,
+                        AdaptiveVideoProfile.HIGH.maxFramerate
+                    )
+                }
                 val vTrack = factory.createVideoTrack("ARDAMSv0", vSource).apply { setEnabled(true) }
                 localVideoTrack = vTrack
                 pc.addTrack(vTrack, listOf("ARDAMS"))
             }
         }
+
+        // Prioritize audio packet delivery over video and set sensible mobile video ceiling
+        AdaptiveVideoController.prioritizeAudioSender(pc)
+        adaptiveVideoState = AdaptiveVideoDecisionState(currentProfile = AdaptiveVideoProfile.HIGH)
+        if (enableVideo) {
+            AdaptiveVideoController.applyVideoProfile(
+                peerConnection = pc,
+                videoCapturer = null,
+                profile = AdaptiveVideoProfile.HIGH,
+                previousProfile = null
+            )
+        }
+        startStatsPollingIfNeeded()
 
         _uiState.update {
             it.copy(
@@ -1323,6 +1592,14 @@ class CallViewModel(
         connectingTimeoutJob = null
         timerJob?.cancel()
         timerJob = null
+        statsPollingJob?.cancel()
+        statsPollingJob = null
+
+        statsTracker.reset()
+        adaptiveVideoState = AdaptiveVideoDecisionState()
+        activeIceConfig = null
+        lastIceRefreshElapsedMs = 0L
+        iceRefreshAttempts = 0
 
         isStartingCall.set(false)
         activeCallId = null
@@ -1428,5 +1705,8 @@ class CallViewModel(
         private const val CONNECTING_TIMEOUT_MS = 22_000L
         private const val ICE_RECONNECT_TIMEOUT_MS = 18_000L
         private const val ENDED_BANNER_DURATION_MS = 1_600L
+        private const val STATS_POLL_INTERVAL_MS = 2_500L
+        private const val ICE_REFRESH_COOLDOWN_MS = 8_000L
+        private const val MAX_ICE_REFRESH_ATTEMPTS = 4
     }
 }
