@@ -828,12 +828,12 @@ fun TwoDestinationNavigator(
                 },
                 onBoostProfile = {
                     val manager = adMobManager
-                    if (manager != null && manager.spendRewardCredit(1)) {
-                        dashboardViewModel.boostProfile()
-                    } else if (manager != null) {
-                        manager.showRewardedAd(activity)
-                    } else {
-                        dashboardViewModel.boostProfile()
+                    when {
+                        manager == null -> dashboardViewModel.boostProfile()
+                        manager.rewardCredits.value > 0 -> dashboardViewModel.boostProfile(
+                            onSuccess = { manager.spendRewardCredit(1) }
+                        )
+                        else -> manager.showRewardedAd(activity)
                     }
                 },
                 onDirectoryClosed = {

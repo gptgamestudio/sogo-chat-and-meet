@@ -17,6 +17,7 @@ import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.ump.UserMessagingPlatform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -175,10 +176,17 @@ class AdMobManager(
         }
     }
 
-    fun gatherConsentAndInitialize(activity: Activity) {
-        if (!isInitializeRequested) {
+    fun initializeIfConsented() {
+        val alreadyConsented = runCatching {
+            UserMessagingPlatform.getConsentInformation(appContext).canRequestAds()
+        }.getOrDefault(false)
+        if (alreadyConsented) {
+            _canRequestAds.value = true
             initialize()
         }
+    }
+
+    fun gatherConsentAndInitialize(activity: Activity) {
         AdMobConsentController.gatherConsent(activity) { canRequest, privacyOptionsRequired ->
             scope.launch {
                 _isPrivacyOptionsRequired.value = privacyOptionsRequired
@@ -215,12 +223,13 @@ class AdMobManager(
             primaryRetryCount = 0
             secondaryRetryCount = 0
             rewardedRetryCount = 0
-            if (!isInitializeRequested) {
+            if (!_canRequestAds.value) {
+                if (activity != null && AdMobConfig.canPresentInActivity(activity)) {
+                    gatherConsentAndInitialize(activity)
+                }
+            } else if (!isInitializeRequested) {
                 initialize()
-            }
-            if (!_canRequestAds.value && activity != null && AdMobConfig.canPresentInActivity(activity)) {
-                gatherConsentAndInitialize(activity)
-            } else if (_isSdkInitialized.value && _canRequestAds.value) {
+            } else if (_isSdkInitialized.value) {
                 preloadAll()
             }
         }

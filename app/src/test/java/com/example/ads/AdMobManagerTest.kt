@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.test.core.app.ApplicationProvider
 import com.example.R
 import com.example.ui.theme.SogoChatTheme
@@ -180,5 +181,19 @@ class AdMobManagerTest {
 
         hidden = false
         composeTestRule.waitForIdle()
+
+        // Consent revoked via privacy options must hide visual ad banner safely
+        consentReady = false
+        composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun initializeIfConsented_leavesSdkUninitializedBeforeConsentGranted() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = AdMobManager(context)
+        manager.initializeIfConsented()
+        assertFalse(manager.canRequestAds.value)
+        assertFalse(manager.isSdkInitialized.value)
     }
 }

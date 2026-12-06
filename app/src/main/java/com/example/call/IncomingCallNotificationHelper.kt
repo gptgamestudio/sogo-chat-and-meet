@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.ui.common.SogoEmojiTextHelper
 import java.util.Collections
 
 enum class CallPushType {
@@ -137,7 +138,10 @@ object IncomingCallNotificationHelper {
             }
         }
 
-        val callerName = data["callerName"]?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+        val callerName = data["callerName"]?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }
+            ?.ifBlank { "SOGO Member" }
             ?: "SOGO Member"
         val callerPhotoUrl = data["callerPhotoUrl"]?.trim()?.takeIf { it.isNotBlank() && it.length <= 2048 }
         val callType = if (data["callType"]?.trim()?.uppercase() == "AUDIO") "AUDIO" else "VIDEO"

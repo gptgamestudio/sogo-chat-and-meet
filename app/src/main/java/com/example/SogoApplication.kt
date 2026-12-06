@@ -47,9 +47,9 @@ class SogoApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        // Initialize Google Mobile Ads SDK asynchronously on a background thread.
-        // Firebase App Check is configured in MainActivity.onCreate(intent) before UI/ViewModels.
-        adMobManager.initialize()
+        // Initialize Google Mobile Ads SDK early only when prior UMP consent already permits ads;
+        // otherwise MainActivity gathers consent first via AdMobConsentController.
+        adMobManager.initializeIfConsented()
         callRingtonePlayer.warmUpConfigAsync()
     }
 

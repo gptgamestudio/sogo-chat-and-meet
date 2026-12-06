@@ -3088,12 +3088,16 @@ class SogoRepository(
             throw e
         } catch (e: FirebaseAuthRecentLoginRequiredException) {
             if (userBackupData != null) {
-                try { docRef.set(userBackupData).await() } catch (_: Exception) {}
+                try {
+                    docRef.set(sanitizeUserDocForCreateRollback(userBackupData, uid)).await()
+                } catch (_: Exception) {}
             }
             throw RecentLoginRequiredException("Recent sign-in verification required before deleting account.")
         } catch (e: Exception) {
             if (userBackupData != null && auth.currentUser != null) {
-                try { docRef.set(userBackupData).await() } catch (_: Exception) {}
+                try {
+                    docRef.set(sanitizeUserDocForCreateRollback(userBackupData, uid)).await()
+                } catch (_: Exception) {}
             }
             handleFirestoreError(e, OperationType.DELETE, docRef.path)
             throw e
@@ -3715,6 +3719,49 @@ class SogoRepository(
         private const val ACTIVITIES_COLLECTION = "activities"
         private const val ACTIVITY_POSTS_LIMIT = 50L
         private const val ACTIVITY_REACTIONS_LIMIT = 100L
+
+        private val USER_CREATE_ALLOWED_FIELDS = setOf(
+            "userId", "username", "displayName", "photoUrl", "coverPhotoUrl",
+            "age", "gender", "country", "city", "aboutMe", "personality", "hobbies",
+            "interests", "lookingFor", "relationshipStatus", "preferredGender", "preferredMinAge",
+            "preferredMaxAge", "preferredCountry", "isOnline",
+            "accountStatus", "hideFromDiscovery",
+            "hideOnlineStatus", "hideAge", "hideLocation",
+            "callPermission", "directCallsEnabled", "datingBioPrompt",
+            "languages", "preferredLanguage", "activityStatus",
+            "profilePrivacy", "storyPrivacy", "messageRequestMode",
+            "role", "lastActive", "createdAt", "updatedAt"
+        )
+
+        internal fun sanitizeUserDocForCreateRollback(
+            raw: Map<String, Any>,
+            uid: String
+        ): Map<String, Any> {
+            val sanitized = LinkedHashMap<String, Any>(raw.size + 3)
+            for ((key, value) in raw) {
+                if (key in USER_CREATE_ALLOWED_FIELDS) {
+                    sanitized[key] = value
+                }
+            }
+            sanitized["userId"] = uid
+            if (sanitized.containsKey("accountStatus")) {
+                sanitized["accountStatus"] = "ACTIVE"
+            }
+            val roleValue = sanitized["role"] as? String
+            if (roleValue != null && roleValue != "member") {
+                sanitized.remove("role")
+            }
+            if (sanitized["hideOnlineStatus"] == true && sanitized["isOnline"] == true) {
+                sanitized["isOnline"] = false
+            }
+            if (!sanitized.containsKey("createdAt")) {
+                sanitized["createdAt"] = FieldValue.serverTimestamp()
+            }
+            if (!sanitized.containsKey("updatedAt")) {
+                sanitized["updatedAt"] = FieldValue.serverTimestamp()
+            }
+            return sanitized
+        }
 
         fun getFirestoreInstance(context: Context): FirebaseFirestore {
             val dbId = context.applicationContext.getString(R.string.firestore_database_id)

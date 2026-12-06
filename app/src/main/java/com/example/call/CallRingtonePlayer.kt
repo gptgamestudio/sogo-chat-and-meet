@@ -43,7 +43,7 @@ interface RingtoneAudioBackend {
 }
 
 class CallRingtonePlayer internal constructor(
-    private val context: Context,
+    context: Context,
     private val audioBackend: RingtoneAudioBackend = AndroidRingtoneAudioBackend(context.applicationContext),
     initialCachedConfig: CallRingtoneConfig? = null
 ) {

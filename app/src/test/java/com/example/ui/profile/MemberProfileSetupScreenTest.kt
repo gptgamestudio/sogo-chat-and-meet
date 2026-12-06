@@ -93,4 +93,30 @@ class MemberProfileSetupScreenTest {
 
         assertEquals(50, savedName?.length)
     }
+
+    @Test
+    fun memberProfileSetupScreen_clampsLongEmojiDisplayNameWithoutSplittingSurrogates() {
+        val emojiBoundaryName = "A".repeat(49) + "🇵🇭👨‍👩‍👧‍👦"
+        var savedName: String? = null
+
+        composeTestRule.setContent {
+            SogoChatTheme {
+                MemberProfileSetupScreen(
+                    initialProfile = null,
+                    defaultDisplayName = emojiBoundaryName,
+                    onSaveProfile = { name, _, _, _, _, _, _, _, _, _ ->
+                        savedName = name
+                    }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("submit_profile_button")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("A".repeat(49), savedName)
+        assertEquals(false, savedName?.lastOrNull()?.let { Character.isHighSurrogate(it) } ?: false)
+    }
 }

@@ -91,7 +91,7 @@ fun MovableBottomAdBanner(
     val context = LocalContext.current
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val shouldHide = isHidden || imeBottomPx > 0
+    val shouldHide = isHidden || !canRequestAds || imeBottomPx > 0
 
     val palette = LocalSogoPalette.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -104,6 +104,7 @@ fun MovableBottomAdBanner(
     var hasLoadedOnce by remember(bannerUnitId) { mutableStateOf(false) }
     var isLoadingAd by remember(bannerUnitId) { mutableStateOf(false) }
     var hasLoadFailed by remember(bannerUnitId) { mutableStateOf(false) }
+    var lastPausedState by remember(bannerUnitId) { mutableStateOf<Boolean?>(null) }
 
     LaunchedEffect(isSdkReady, canRequestAds, shouldHide, adViewRef, retryTrigger) {
         val adView = adViewRef
@@ -198,7 +199,12 @@ fun MovableBottomAdBanner(
                     Modifier
                         .width(availableWidthDp.dp)
                         .offset { IntOffset(0, offsetY.roundToInt()) }
-                        .onSizeChanged { bannerHeightPx = it.height.toFloat() }
+                        .onSizeChanged {
+                            val newHeight = it.height.toFloat()
+                            if (bannerHeightPx != newHeight) {
+                                bannerHeightPx = newHeight
+                            }
+                        }
                         .then(
                             if (showVisualChrome) {
                                 Modifier.pointerInput(maxDragUpPx) {
@@ -376,8 +382,11 @@ fun MovableBottomAdBanner(
                                     if (view.visibility != desiredVis) {
                                         view.visibility = desiredVis
                                     }
-                                    runCatching {
-                                        if (shouldHide) view.pause() else view.resume()
+                                    if (lastPausedState != shouldHide) {
+                                        lastPausedState = shouldHide
+                                        runCatching {
+                                            if (shouldHide) view.pause() else view.resume()
+                                        }
                                     }
                                 }
                             },

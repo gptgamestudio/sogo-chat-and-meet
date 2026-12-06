@@ -344,10 +344,6 @@ class ChatViewModel(
         _uiState.update { it.copy(contentReportSubmitted = false) }
     }
 
-    fun reportFeatureNotImplemented(message: String) {
-        _uiState.update { it.copy(errorMessage = message) }
-    }
-
     fun onInputTextChanged(text: String) {
         _uiState.update { it.copy(inputText = text) }
         val convId = _uiState.value.conversationId ?: return

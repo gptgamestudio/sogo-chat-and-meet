@@ -167,7 +167,13 @@ class CallViewModel(
     private var previousAudioMode: Int? = null
     private var previousSpeakerState: Boolean? = null
     private var callAudioFocusRequest: AudioFocusRequest? = null
-    private var hasCallAudioFocus: Boolean = false
+    internal var hasCallAudioFocus: Boolean = false
+        private set
+    private val callAudioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            hasCallAudioFocus = false
+        }
+    }
 
     init {
         if (repository.getCurrentUserId() != null) {
@@ -1446,7 +1452,7 @@ class CallViewModel(
         }
     }
 
-    private fun requestCallAudioFocus(am: AudioManager) {
+    internal fun requestCallAudioFocus(am: AudioManager) {
         if (hasCallAudioFocus) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
@@ -1456,14 +1462,14 @@ class CallViewModel(
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attrs)
                 .setAcceptsDelayedFocusGain(false)
-                .setOnAudioFocusChangeListener { }
+                .setOnAudioFocusChangeListener(callAudioFocusListener)
                 .build()
             callAudioFocusRequest = req
             hasCallAudioFocus = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } else {
             @Suppress("DEPRECATION")
             val result = am.requestAudioFocus(
-                null,
+                callAudioFocusListener,
                 AudioManager.STREAM_VOICE_CALL,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
             )
@@ -1471,7 +1477,7 @@ class CallViewModel(
         }
     }
 
-    private fun restoreAudioState() {
+    internal fun restoreAudioState() {
         runCatching {
             val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
@@ -1490,7 +1496,7 @@ class CallViewModel(
                         }
                     } else {
                         @Suppress("DEPRECATION")
-                        runCatching { am.abandonAudioFocus(null) }
+                        runCatching { am.abandonAudioFocus(callAudioFocusListener) }
                     }
                 }
             }

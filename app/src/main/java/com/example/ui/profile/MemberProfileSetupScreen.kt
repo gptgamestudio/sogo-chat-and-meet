@@ -264,7 +264,9 @@ fun MemberProfileSetupScreen(
     val palette = LocalSogoPalette.current
     val accentHeader = if (palette.isDark) PhilippineGold else palette.burgundy
     var displayName by remember(initialProfile?.userId, defaultDisplayName) {
-        mutableStateOf((initialProfile?.displayName ?: defaultDisplayName).take(50))
+        mutableStateOf(
+            SogoEmojiTextHelper.safeTruncate(initialProfile?.displayName ?: defaultDisplayName, 50)
+        )
     }
     var photoUrl by remember(initialProfile?.userId, defaultPhotoUrl) {
         val candidatePhoto = initialProfile?.photoUrl ?: defaultPhotoUrl
@@ -272,15 +274,21 @@ fun MemberProfileSetupScreen(
             candidatePhoto?.takeIf { it.isNotBlank() && it.length <= 65000 } ?: AVATAR_PRESETS[0]
         )
     }
-    var gender by remember(initialProfile?.userId) { mutableStateOf((initialProfile?.gender ?: "Female").take(30)) }
+    var gender by remember(initialProfile?.userId) {
+        mutableStateOf(SogoEmojiTextHelper.safeTruncate(initialProfile?.gender ?: "Female", 30))
+    }
     var relationshipStatus by remember(initialProfile?.userId) {
-        mutableStateOf((initialProfile?.relationshipStatus ?: "Single").take(40))
+        mutableStateOf(SogoEmojiTextHelper.safeTruncate(initialProfile?.relationshipStatus ?: "Single", 40))
     }
     var lookingFor by remember(initialProfile?.userId) {
-        mutableStateOf((initialProfile?.lookingFor ?: LOOKING_FOR_OPTIONS[0]).take(60))
+        mutableStateOf(SogoEmojiTextHelper.safeTruncate(initialProfile?.lookingFor ?: LOOKING_FOR_OPTIONS[0], 60))
     }
-    var country by remember(initialProfile?.userId) { mutableStateOf((initialProfile?.country ?: "Philippines").take(60)) }
-    var city by remember(initialProfile?.userId) { mutableStateOf((initialProfile?.city ?: "Makati").take(60)) }
+    var country by remember(initialProfile?.userId) {
+        mutableStateOf(SogoEmojiTextHelper.safeTruncate(initialProfile?.country ?: "Philippines", 60))
+    }
+    var city by remember(initialProfile?.userId) {
+        mutableStateOf(SogoEmojiTextHelper.safeTruncate(initialProfile?.city ?: "Makati", 60))
+    }
     var aboutMe by remember(initialProfile?.userId) {
         mutableStateOf(TextFieldValue(initialProfile?.aboutMe ?: ""))
     }
@@ -636,7 +644,7 @@ fun MemberProfileSetupScreen(
             // Display Name
             OutlinedTextField(
                 value = displayName,
-                onValueChange = { if (it.length <= 50) displayName = it },
+                onValueChange = { displayName = SogoEmojiTextHelper.safeTruncate(it, 50) },
                 label = { Text("Display Name") },
                 placeholder = { Text("e.g., Maya Morales") },
                 leadingIcon = {
@@ -898,7 +906,7 @@ fun MemberProfileSetupScreen(
             ) {
                 OutlinedTextField(
                     value = country,
-                    onValueChange = { if (it.length <= 60) country = it },
+                    onValueChange = { country = SogoEmojiTextHelper.safeTruncate(it, 60) },
                     label = { Text("Country") },
                     singleLine = true,
                     leadingIcon = {
@@ -918,7 +926,7 @@ fun MemberProfileSetupScreen(
 
                 OutlinedTextField(
                     value = city,
-                    onValueChange = { if (it.length <= 60) city = it },
+                    onValueChange = { city = SogoEmojiTextHelper.safeTruncate(it, 60) },
                     label = { Text("City (Optional)") },
                     placeholder = { Text("e.g. Makati") },
                     singleLine = true,

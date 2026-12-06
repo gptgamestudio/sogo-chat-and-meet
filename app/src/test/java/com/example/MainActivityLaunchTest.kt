@@ -55,8 +55,8 @@ class MainActivityLaunchTest {
     }
 
     @Test
-    @Config(sdk = [36], qualifiers = "en-rUS-port-night")
-    fun mainActivity_launchesCleanly_inNightModeApi36() {
+    @Config(sdk = [35], qualifiers = "en-rUS-sw600dp-land-night")
+    fun mainActivity_launchesCleanly_inNightModeTabletLandscapeApi35() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
         verifyActivityWindowAndContent(controller.get())
         controller.pause().stop().destroy()

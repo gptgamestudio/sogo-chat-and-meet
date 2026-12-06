@@ -19,6 +19,7 @@ import com.example.data.model.NotificationRecord
 import com.example.data.model.UserProfile
 import com.example.data.repository.RecentLoginRequiredException
 import com.example.data.repository.SogoDataSource
+import com.example.data.repository.SogoRepository
 import com.example.ui.chat.ChatViewModel
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.dashboard.MainDashboardViewModel
@@ -103,6 +104,7 @@ class RegressionRepairsTest {
         var profileObserverError: Exception? = null
         var saveProfileError: Exception? = null
         var deleteAccountError: Exception? = null
+        var boostProfileError: Exception? = null
         var savedProfiles = mutableListOf<UserProfile>()
         val updatedPhotoUrls = mutableListOf<String>()
         val reportedChatContents = mutableListOf<Triple<String, ChatMessage, String>>()
@@ -139,6 +141,7 @@ class RegressionRepairsTest {
 
         override suspend fun boostMyProfile() {
             boostMyProfileCallCount++
+            boostProfileError?.let { throw it }
         }
 
         override suspend fun refreshActivityPosts(force: Boolean) {
@@ -1459,5 +1462,59 @@ class RegressionRepairsTest {
 
         callVm.dismissEndedCall()
         assertEquals(CallPhase.IDLE, callVm.uiState.value.phase)
+    }
+
+    @Test
+    fun boostProfile_onlyInvokesOnSuccessWhenRepositorySucceeds() = runTest {
+        val fake = FakeSogoDataSource(currentUid = "uid_me")
+        val vm = MainDashboardViewModel(app, fake)
+        val collectJob = launch { vm.uiState.collect {} }
+
+        var creditSpentCount = 0
+        fake.boostProfileError = IllegalStateException("Network offline")
+        vm.boostProfile(onSuccess = { creditSpentCount++ })
+        advanceUntilIdle()
+        assertEquals(0, creditSpentCount)
+        assertNotNull(vm.uiState.value.errorMessage)
+
+        fake.boostProfileError = null
+        vm.boostProfile(onSuccess = { creditSpentCount++ })
+        advanceUntilIdle()
+        assertEquals(1, creditSpentCount)
+        assertNull(vm.uiState.value.errorMessage)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun sanitizeUserDocForCreateRollback_stripsLegacyAndDisallowedCreateFields() {
+        val raw = mapOf<String, Any>(
+            "userId" to "wrong_uid",
+            "displayName" to "Alex",
+            "age" to 26,
+            "gender" to "Male",
+            "country" to "Philippines",
+            "isVerifiedMember" to true,
+            "verificationStatus" to "VERIFIED",
+            "birthday" to "1999-01-01",
+            "role" to "owner",
+            "accountStatus" to "SUSPENDED",
+            "hideOnlineStatus" to true,
+            "isOnline" to true,
+            "unknownLegacyField" to "should_drop"
+        )
+
+        val sanitized = SogoRepository.sanitizeUserDocForCreateRollback(raw, "uid_real")
+
+        assertEquals("uid_real", sanitized["userId"])
+        assertEquals("ACTIVE", sanitized["accountStatus"])
+        assertEquals(false, sanitized["isOnline"])
+        assertFalse(sanitized.containsKey("isVerifiedMember"))
+        assertFalse(sanitized.containsKey("verificationStatus"))
+        assertFalse(sanitized.containsKey("birthday"))
+        assertFalse(sanitized.containsKey("role"))
+        assertFalse(sanitized.containsKey("unknownLegacyField"))
+        assertTrue(sanitized.containsKey("createdAt"))
+        assertTrue(sanitized.containsKey("updatedAt"))
     }
 }

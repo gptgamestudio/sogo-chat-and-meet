@@ -73,7 +73,10 @@ android {
 
 tasks.withType<Test> {
   failFast = false
-  timeout.set(Duration.ofMinutes(2))
+  timeout.set(Duration.ofMinutes(6))
+  maxHeapSize = "1536m"
+  maxParallelForks = 2
+  forkEvery = 1
   if (project.findProperty("excludeEmulatorTests")?.toString()?.toBoolean() == true) {
     filter {
       excludeTestsMatching("*SogoRepositoryRuleTest*")

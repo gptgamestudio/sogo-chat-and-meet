@@ -1,6 +1,8 @@
 package com.example.call
 
 import android.app.Application
+import android.content.Context
+import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.CallSession
 import com.example.data.model.ChatMessage
@@ -316,5 +318,24 @@ class CallReliabilityTest {
 
         vm.toggleSpeaker()
         assertEquals(initialSpeaker, vm.uiState.value.isSpeakerOn)
+    }
+
+    @Test
+    fun requestCallAudioFocus_andRestoreAudioState_acquiresAndReleasesSafely() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val fake = FakeCallDataSource(currentUid = "uid_me")
+        val vm = CallViewModel(
+            application = app,
+            repository = fake,
+            ioDispatcher = dispatcher
+        )
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        vm.requestCallAudioFocus(am)
+        assertTrue(vm.hasCallAudioFocus)
+
+        vm.restoreAudioState()
+        assertEquals(false, vm.hasCallAudioFocus)
     }
 }
