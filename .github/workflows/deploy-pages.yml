@@ -37,7 +37,9 @@ jobs:
           TRIGGER_EVENT: ${{ github.event_name }}
         run: |
           mkdir -p _site/docs/images _site/app/src/main/res/drawable
-          cp .nojekyll index.html privacy-policy.html terms.html app-ads.txt robots.txt sitemap.xml _site/
+          test -f googlef79dc5984bbc77fa.html
+          cp .nojekyll index.html privacy-policy.html terms.html app-ads.txt robots.txt sitemap.xml googlef79dc5984bbc77fa.html _site/
+          cmp -s googlef79dc5984bbc77fa.html _site/googlef79dc5984bbc77fa.html
           cp -r docs/images/* _site/docs/images/
           cp app/src/main/res/drawable/ic_sogo_launcher.png _site/app/src/main/res/drawable/
 
