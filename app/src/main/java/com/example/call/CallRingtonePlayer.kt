@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.WeakHashMap
 
 data class RingtonePlaybackStatus(
     val isRinging: Boolean = false,
@@ -438,13 +439,13 @@ class CallRingtonePlayer internal constructor(
         private const val MAX_RING_DURATION_MS = 55_000L
         private const val MAX_PREVIEW_DURATION_MS = 8_000L
 
-        @Volatile
-        private var sharedInstance: CallRingtonePlayer? = null
+        private val instancesByAppContext = WeakHashMap<Context, CallRingtonePlayer>()
 
         fun shared(context: Context): CallRingtonePlayer {
-            return sharedInstance ?: synchronized(this) {
-                sharedInstance ?: CallRingtonePlayer(context.applicationContext).also {
-                    sharedInstance = it
+            val appCtx = context.applicationContext ?: context
+            return synchronized(this) {
+                instancesByAppContext.getOrPut(appCtx) {
+                    CallRingtonePlayer(appCtx)
                 }
             }
         }

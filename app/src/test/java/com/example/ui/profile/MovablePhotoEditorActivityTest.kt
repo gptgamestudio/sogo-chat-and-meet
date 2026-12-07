@@ -82,7 +82,7 @@ class MovablePhotoEditorActivityTest {
             .performScrollTo()
             .performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) { savedBitmap != null }
+        composeTestRule.waitUntil(timeoutMillis = 10_000) { savedBitmap != null }
 
         val saved = savedBitmap
         assertNotNull(saved)

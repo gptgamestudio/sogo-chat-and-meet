@@ -1,7 +1,9 @@
 package com.example
 
 import android.content.res.TypedArray
+import android.os.Looper
 import android.view.ViewGroup
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ComposeView
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,27 +41,29 @@ class MainActivityLaunchTest {
         }
     }
 
-    @Test
-    @Config(sdk = [35], qualifiers = "en-rUS-port-night")
-    fun mainActivity_launchesCleanly_inNightModeApi35() {
+    private fun launchVerifyAndDestroy() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
         verifyActivityWindowAndContent(controller.get())
         controller.pause().stop().destroy()
+        Snapshot.sendApplyNotifications()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "en-rUS-port-night")
+    fun mainActivity_launchesCleanly_inNightModeApi35() {
+        launchVerifyAndDestroy()
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "en-rUS-port-notnight")
     fun mainActivity_launchesCleanly_inDayModeApi35() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
-        verifyActivityWindowAndContent(controller.get())
-        controller.pause().stop().destroy()
+        launchVerifyAndDestroy()
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "en-rUS-sw600dp-land-night")
     fun mainActivity_launchesCleanly_inNightModeTabletLandscapeApi35() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
-        verifyActivityWindowAndContent(controller.get())
-        controller.pause().stop().destroy()
+        launchVerifyAndDestroy()
     }
 }

@@ -166,21 +166,26 @@ class AdMobManagerTest {
                     bannerUnitId = AdMobConfig.PROD_BANNER_UNIT_ID,
                     isSdkReady = sdkReady,
                     canRequestAds = consentReady,
-                    isHidden = hidden
+                    isHidden = hidden,
+                    testBannerViewFactory = { ctx -> android.widget.FrameLayout(ctx) }
                 )
             }
         }
         composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isEmpty())
 
         sdkReady = true
         consentReady = true
         composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isNotEmpty())
 
         hidden = true
         composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isEmpty())
 
         hidden = false
         composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isNotEmpty())
 
         // Consent revoked via privacy options must hide visual ad banner safely
         consentReady = false

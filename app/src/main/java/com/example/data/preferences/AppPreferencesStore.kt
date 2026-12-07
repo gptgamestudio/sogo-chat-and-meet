@@ -1,12 +1,15 @@
 package com.example.data.preferences
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.call.CallRingtoneConfig
 import com.example.call.CallRingtonePreset
 import com.example.ui.chat.MessageAppearanceConfig
@@ -14,23 +17,27 @@ import com.example.ui.chat.MessageFontSizeOption
 import com.example.ui.chat.MessageTextColorPreset
 import com.example.ui.common.SogoEmojiTextHelper
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.WeakHashMap
 
-private val Context.sogoPrefsDataStore by preferencesDataStore(name = "sogo_app_preferences")
+class AppPreferencesStore(context: Context) {
+    private val appContext: Context = context.applicationContext ?: context
+    private val dataStore: DataStore<Preferences> = getOrCreateDataStore(appContext)
 
-class AppPreferencesStore(private val context: Context) {
-
-    val themeMode: Flow<ThemeMode> = context.sogoPrefsDataStore.data.map { prefs ->
+    val themeMode: Flow<ThemeMode> = dataStore.data.map { prefs ->
         ThemeMode.fromStored(prefs[KEY_THEME_MODE])
     }
 
-    val uiLanguageCode: Flow<String> = context.sogoPrefsDataStore.data.map { prefs ->
+    val uiLanguageCode: Flow<String> = dataStore.data.map { prefs ->
         prefs[KEY_UI_LANGUAGE] ?: "en"
     }
 
-    val messageAppearance: Flow<MessageAppearanceConfig> = context.sogoPrefsDataStore.data.map { prefs ->
+    val messageAppearance: Flow<MessageAppearanceConfig> = dataStore.data.map { prefs ->
         MessageAppearanceConfig(
             fontSize = MessageFontSizeOption.fromKey(prefs[KEY_MESSAGE_FONT_SIZE]),
             colorPreset = MessageTextColorPreset.fromKey(prefs[KEY_MESSAGE_TEXT_COLOR_PRESET]),
@@ -38,7 +45,7 @@ class AppPreferencesStore(private val context: Context) {
         )
     }
 
-    val callRingtoneConfig: Flow<CallRingtoneConfig> = context.sogoPrefsDataStore.data.map { prefs ->
+    val callRingtoneConfig: Flow<CallRingtoneConfig> = dataStore.data.map { prefs ->
         CallRingtoneConfig(
             ringtoneEnabled = prefs[KEY_RINGTONE_ENABLED] ?: true,
             vibrationEnabled = prefs[KEY_RINGTONE_VIBRATION_ENABLED] ?: true,
@@ -57,20 +64,20 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun getCallRingtoneConfigSnapshot(): CallRingtoneConfig = callRingtoneConfig.first()
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.sogoPrefsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_THEME_MODE] = mode.name
         }
     }
 
     suspend fun setUiLanguageCode(code: String) {
         val normalized = code.trim().lowercase().ifBlank { "en" }
-        context.sogoPrefsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_UI_LANGUAGE] = normalized
         }
     }
 
     suspend fun saveMessageAppearance(config: MessageAppearanceConfig) {
-        context.sogoPrefsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_MESSAGE_FONT_SIZE] = config.fontSize.key
             prefs[KEY_MESSAGE_TEXT_COLOR_PRESET] = config.colorPreset.key
             prefs[KEY_MESSAGE_CUSTOM_COLOR_ARGB] = config.customColorArgb
@@ -82,7 +89,7 @@ class AppPreferencesStore(private val context: Context) {
     }
 
     suspend fun saveCallRingtoneConfig(config: CallRingtoneConfig) {
-        context.sogoPrefsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_RINGTONE_ENABLED] = config.ringtoneEnabled
             prefs[KEY_RINGTONE_VIBRATION_ENABLED] = config.vibrationEnabled
             prefs[KEY_RINGTONE_VOLUME] = config.sanitizedVolume
@@ -110,6 +117,21 @@ class AppPreferencesStore(private val context: Context) {
     }
 
     companion object {
+        private const val PREFS_DATASTORE_NAME = "sogo_app_preferences"
+        private val dataStoreLock = Any()
+        private val dataStoresByAppContext = WeakHashMap<Context, DataStore<Preferences>>()
+
+        private fun getOrCreateDataStore(appContext: Context): DataStore<Preferences> {
+            synchronized(dataStoreLock) {
+                return dataStoresByAppContext.getOrPut(appContext) {
+                    PreferenceDataStoreFactory.create(
+                        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+                        produceFile = { appContext.preferencesDataStoreFile(PREFS_DATASTORE_NAME) }
+                    )
+                }
+            }
+        }
+
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_UI_LANGUAGE = stringPreferencesKey("ui_language_code")
         private val KEY_MESSAGE_FONT_SIZE = stringPreferencesKey("message_font_size")

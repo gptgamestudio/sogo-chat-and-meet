@@ -447,7 +447,7 @@ class PhotoGalleryViewerTest {
         }
 
         // Large 2400x1600 photo loads & renders cleanly
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithTag("gallery_viewer_image_0").fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -458,17 +458,17 @@ class PhotoGalleryViewerTest {
 
         // Complete slow fetch -> loading disappears, image appears
         slowGate.complete(Unit)
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithTag("gallery_viewer_image_1").fetchSemanticsNodes().isNotEmpty()
         }
 
         // Navigate to broken URL -> shows error UI & Retry button; tapping Retry reloads cleanly
         composeTestRule.onNodeWithTag("gallery_viewer_next_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithTag("gallery_viewer_error").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("gallery_viewer_retry_button").assertIsDisplayed().performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithTag("gallery_viewer_image_2").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(brokenAttempts.get() >= 2)

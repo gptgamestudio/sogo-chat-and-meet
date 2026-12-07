@@ -222,7 +222,16 @@ jobs:
           PY
 
       - name: Run Android Unit Tests
-        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain
+        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain --stacktrace
+
+      - name: Upload Unit Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: publish-apk-unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Configure Optional WebRTC TURN Credentials (.env)
         env:
