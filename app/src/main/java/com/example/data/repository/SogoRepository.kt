@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -283,6 +284,8 @@ interface SogoDataSource {
     ) {
         updateCallStatus(callId, status)
     }
+    suspend fun sendCallRenegotiationOffer(callId: String, offerSdp: String, seq: Long) {}
+    suspend fun sendCallRenegotiationAnswer(callId: String, answerSdp: String) {}
     suspend fun loadOlderMessages(
         conversationId: String,
         beforeCreatedAt: Timestamp?,
@@ -321,11 +324,15 @@ class SogoRepository(
     private val groupsRefreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val cachedMemberProfiles = LinkedHashMap<String, UserProfile>()
+    private val trackedOnlineMemberIds = HashSet<String>()
     private var lastMemberSnapshot: DocumentSnapshot? = null
     private var hasMoreMemberPages = true
     private var lastMembersFetchMs = 0L
     private var lastActivitiesFetchMs = 0L
     private var cachedActivityPosts: List<ActivityPost> = emptyList()
+
+    @Volatile
+    private var cachedOwnDisplayName: String? = null
 
     override fun getCurrentUserId(): String? = auth.currentUser?.uid
 
@@ -381,6 +388,9 @@ class SogoRepository(
             } else {
                 currentPublic
             }
+            if (isOwnProfile && merged.displayName.isNotBlank()) {
+                cachedOwnDisplayName = merged.displayName
+            }
             trySend(merged)
         }
 
@@ -418,12 +428,101 @@ class SogoRepository(
         }
     }
 
-    override fun observeMembers(): Flow<List<UserProfile>> = flow {
+    override fun observeMembers(): Flow<List<UserProfile>> = callbackFlow {
         val uid = requireUserId()
-        emit(fetchInitialMembersPage(uid))
-        membersRefreshSignal.collect {
-            val activeUid = auth.currentUser?.uid ?: uid
-            emit(snapshotCachedMembers(activeUid))
+        val path = "users"
+        var hasRecentInitial = false
+        var hasOnlineInitial = false
+
+        val recentListener = db.collection("users")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(MEMBERS_PAGE_SIZE)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (auth.currentUser != null) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    close(error)
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    launch {
+                        val mergedList = membersMutex.withLock {
+                            snapshot.toObjects(UserProfile::class.java).forEach { member ->
+                                if (member.userId.isNotBlank()) {
+                                    cachedMemberProfiles[member.userId] = member
+                                    if (member.isOnline) {
+                                        trackedOnlineMemberIds.add(member.userId)
+                                    } else {
+                                        trackedOnlineMemberIds.remove(member.userId)
+                                    }
+                                }
+                            }
+                            lastMemberSnapshot = snapshot.documents.lastOrNull()
+                            hasMoreMemberPages = snapshot.documents.size >= MEMBERS_PAGE_SIZE
+                            lastMembersFetchMs = System.currentTimeMillis()
+                            hasRecentInitial = true
+                            snapshotCachedMembersLocked(uid)
+                        }
+                        trySend(mergedList)
+                    }
+                }
+            }
+
+        val onlineListener = db.collection("users")
+            .whereEqualTo("isOnline", true)
+            .limit(ONLINE_MEMBERS_LIST_LIMIT)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    // Online listener failure should not tear down primary discovery if transient
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    launch {
+                        val mergedList = membersMutex.withLock {
+                            val currentOnline = snapshot.toObjects(UserProfile::class.java)
+                                .filter { it.userId.isNotBlank() }
+                            val currentOnlineIds = currentOnline.mapTo(HashSet()) { it.userId }
+                            val wentOfflineIds = trackedOnlineMemberIds.filter { it !in currentOnlineIds }
+                            wentOfflineIds.forEach { offlineUid ->
+                                cachedMemberProfiles[offlineUid]?.let { existing ->
+                                    if (existing.isOnline) {
+                                        cachedMemberProfiles[offlineUid] = existing.copy(isOnline = false)
+                                    }
+                                }
+                            }
+                            trackedOnlineMemberIds.clear()
+                            currentOnline.forEach { member ->
+                                cachedMemberProfiles[member.userId] = member
+                                trackedOnlineMemberIds.add(member.userId)
+                            }
+                            hasOnlineInitial = true
+                            if (hasRecentInitial || currentOnline.isNotEmpty()) {
+                                snapshotCachedMembersLocked(uid)
+                            } else {
+                                null
+                            }
+                        }
+                        if (mergedList != null) {
+                            trySend(mergedList)
+                        }
+                    }
+                }
+            }
+
+        val refreshJob = launch {
+            membersRefreshSignal.collect {
+                val activeUid = auth.currentUser?.uid ?: uid
+                if (hasRecentInitial || hasOnlineInitial) {
+                    trySend(snapshotCachedMembers(activeUid))
+                }
+            }
+        }
+
+        awaitClose {
+            refreshJob.cancel()
+            recentListener.remove()
+            onlineListener.remove()
         }
     }
 
@@ -431,19 +530,37 @@ class SogoRepository(
         val path = "users"
         return membersMutex.withLock {
             try {
-                val snap = db.collection("users")
+                val recentSnap = db.collection("users")
                     .orderBy("updatedAt", Query.Direction.DESCENDING)
                     .limit(MEMBERS_PAGE_SIZE)
                     .get()
                     .await()
+                val onlineSnap = runCatching {
+                    db.collection("users")
+                        .whereEqualTo("isOnline", true)
+                        .limit(ONLINE_MEMBERS_LIST_LIMIT)
+                        .get()
+                        .await()
+                }.getOrNull()
+
+                val recentMembers = recentSnap.toObjects(UserProfile::class.java)
+                    .filter { it.userId.isNotBlank() }
+                val onlineMembers = onlineSnap?.toObjects(UserProfile::class.java)
+                    ?.filter { it.userId.isNotBlank() }
+                    .orEmpty()
+
                 cachedMemberProfiles.clear()
-                snap.toObjects(UserProfile::class.java).forEach { member ->
-                    if (member.userId.isNotBlank()) {
-                        cachedMemberProfiles[member.userId] = member
-                    }
+                trackedOnlineMemberIds.clear()
+                recentMembers.forEach { member ->
+                    cachedMemberProfiles[member.userId] = member
+                    if (member.isOnline) trackedOnlineMemberIds.add(member.userId)
                 }
-                lastMemberSnapshot = snap.documents.lastOrNull()
-                hasMoreMemberPages = snap.documents.size >= MEMBERS_PAGE_SIZE
+                onlineMembers.forEach { member ->
+                    cachedMemberProfiles[member.userId] = member
+                    trackedOnlineMemberIds.add(member.userId)
+                }
+                lastMemberSnapshot = recentSnap.documents.lastOrNull()
+                hasMoreMemberPages = recentSnap.documents.size >= MEMBERS_PAGE_SIZE
                 lastMembersFetchMs = System.currentTimeMillis()
                 snapshotCachedMembersLocked(uid)
             } catch (e: CancellationException) {
@@ -792,9 +909,12 @@ class SogoRepository(
                 }
                 val isOnlineHidden = userSnapshot.getBoolean("hideOnlineStatus") == true
                 val effectiveOnline = if (isOnlineHidden) false else isOnline
-                if (!force) {
-                    if (lastCommittedPresenceByUid[uid] == effectiveOnline) return
-                    if ((nowMs - lastAttemptMs) < PRESENCE_THROTTLE_MS) return
+                val lastCommitted = lastCommittedPresenceByUid[uid]
+                if (!force && lastCommitted == effectiveOnline) {
+                    return
+                }
+                if (force && lastCommitted == effectiveOnline && (nowMs - lastAttemptMs) < PRESENCE_THROTTLE_MS) {
+                    return
                 }
                 // Do NOT mutate users/{uid}.updatedAt on presence toggles so 50k users do not shuffle the discovery index
                 userDoc.update(
@@ -974,12 +1094,13 @@ class SogoRepository(
         type: String,
         mediaUrl: String?
     ) {
-        sendReplyMessage(
+        sendMessageInternal(
             conversationId = conversationId,
             receiverId = receiverId,
             content = content,
             type = type,
-            mediaUrl = mediaUrl
+            mediaUrl = mediaUrl,
+            notifyRecipient = true
         )
     }
 
@@ -992,6 +1113,30 @@ class SogoRepository(
         replyToMessageId: String?,
         replyToSenderName: String?,
         replyToContent: String?
+    ) {
+        sendMessageInternal(
+            conversationId = conversationId,
+            receiverId = receiverId,
+            content = content,
+            type = type,
+            mediaUrl = mediaUrl,
+            replyToMessageId = replyToMessageId,
+            replyToSenderName = replyToSenderName,
+            replyToContent = replyToContent,
+            notifyRecipient = true
+        )
+    }
+
+    private suspend fun sendMessageInternal(
+        conversationId: String,
+        receiverId: String,
+        content: String,
+        type: String,
+        mediaUrl: String?,
+        replyToMessageId: String? = null,
+        replyToSenderName: String? = null,
+        replyToContent: String? = null,
+        notifyRecipient: Boolean = true
     ) {
         val uid = requireUserId()
         val messageId = "msg_${UUID.randomUUID()}"
@@ -1050,6 +1195,21 @@ class SogoRepository(
                     )
                 )
             }.commit().await()
+            if (notifyRecipient && receiverId.isNotBlank() && receiverId != uid) {
+                val senderLabel = cachedOwnDisplayName
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { SogoEmojiTextHelper.safeTruncate(it, 50) }
+                    ?: "New Message"
+                val previewText = snippet.ifBlank { "Sent you a message" }
+                createCrossUserNotification(
+                    targetUid = receiverId,
+                    type = "CHAT_MESSAGE",
+                    title = "💬 $senderLabel",
+                    body = previewText,
+                    data = convIdOrUid(conversationId = conversationId, senderUid = uid)
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1057,6 +1217,9 @@ class SogoRepository(
             throw e
         }
     }
+
+    private fun convIdOrUid(conversationId: String, senderUid: String): String =
+        conversationId.takeIf { it.isNotBlank() } ?: senderUid
 
     override suspend fun markMessageAsRead(conversationId: String, messageId: String) {
         val uid = requireUserId()
@@ -1868,11 +2031,13 @@ class SogoRepository(
         val targetUid = targetMember.userId
         if (targetUid.isBlank() || targetUid == uid) return
         val convId = ensureConversationExists(targetUid)
-        sendMessage(
+        sendMessageInternal(
             conversationId = convId,
             receiverId = targetUid,
             content = "👋 Hi ${targetMember.displayName}! Let's chat and be friends!",
-            type = "TEXT"
+            type = "TEXT",
+            mediaUrl = null,
+            notifyRecipient = false
         )
         val senderLabel = myProfile?.displayName?.trim()?.ifBlank { "Someone" } ?: "Someone"
         createCrossUserNotification(
@@ -2180,6 +2345,55 @@ class SogoRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             throw e
+        }
+    }
+
+    override suspend fun sendCallRenegotiationOffer(callId: String, offerSdp: String, seq: Long) {
+        val uid = requireUserId()
+        val cleanCallId = callId.trim()
+        val cleanSdp = offerSdp.trim()
+        if (cleanCallId.isBlank() || cleanSdp.isBlank() || cleanSdp.length > 50000) return
+        val docRef = db.collection("call_sessions").document(cleanCallId)
+        try {
+            docRef.update(
+                mapOf(
+                    "renegotiationOfferSdp" to cleanSdp,
+                    "renegotiationAnswerSdp" to null,
+                    "renegotiationByUid" to uid,
+                    "renegotiationSeq" to seq.coerceIn(1L, 100L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override suspend fun sendCallRenegotiationAnswer(callId: String, answerSdp: String) {
+        requireUserId()
+        val cleanCallId = callId.trim()
+        val cleanSdp = answerSdp.trim()
+        if (cleanCallId.isBlank() || cleanSdp.isBlank() || cleanSdp.length > 50000) return
+        val docRef = db.collection("call_sessions").document(cleanCallId)
+        try {
+            docRef.update(
+                mapOf(
+                    "renegotiationAnswerSdp" to cleanSdp,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -3540,14 +3754,16 @@ class SogoRepository(
         if (trimmed.isEmpty() || story.authorId.isBlank() || story.authorId == uid) return
         val convId = ensureConversationExists(story.authorId)
         val preview = SogoEmojiTextHelper.safeTruncate(story.text.ifBlank { "Photo story" }, 80)
-        sendReplyMessage(
+        sendMessageInternal(
             conversationId = convId,
             receiverId = story.authorId,
             content = trimmed,
             type = "TEXT",
+            mediaUrl = null,
             replyToMessageId = story.storyId,
             replyToSenderName = "${story.authorName}'s Story",
-            replyToContent = preview
+            replyToContent = preview,
+            notifyRecipient = false
         )
         val senderLabel = myProfile?.displayName?.trim()?.ifBlank { "Someone" } ?: "Someone"
         createCrossUserNotification(
@@ -3706,6 +3922,7 @@ class SogoRepository(
     companion object {
         private const val RECENT_LOGIN_THRESHOLD_MS = 4 * 60 * 1000L
         private const val MEMBERS_PAGE_SIZE = 60L
+        private const val ONLINE_MEMBERS_LIST_LIMIT = 100L
         private const val MAX_CACHED_MEMBERS = 300
         private const val FEED_REFRESH_COOLDOWN_MS = 10_000L
         private const val PRESENCE_THROTTLE_MS = 15_000L

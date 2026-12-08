@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,6 +67,8 @@ import com.example.call.IncomingCallAlertService
 import com.example.call.IncomingCallNotificationHelper
 import com.example.call.LiveCallOverlay
 import com.example.call.OngoingCallService
+import com.example.data.dating.NotificationDeepLinkTarget
+import com.example.data.dating.NotificationRouter
 import com.example.data.model.FriendStatus
 import com.example.data.model.UserProfile
 import com.example.data.preferences.AppPreferencesStore
@@ -83,6 +86,7 @@ import com.example.ui.chat.MessageAppearanceConfig
 import com.example.ui.chat.ProfileAndChatScreen
 import com.example.ui.dashboard.MainDashboardScreen
 import com.example.ui.dashboard.MainDashboardViewModel
+import com.example.ui.dashboard.SogoBottomTab
 import com.example.ui.localization.LocalSogoStrings
 import com.example.ui.localization.resolveSogoStrings
 import com.example.ui.profile.MemberProfileSetupScreen
@@ -101,6 +105,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     private val pendingCallNotificationEvent = MutableStateFlow<CallNotificationTapEvent?>(null)
+    private val pendingAppNotificationEvent =
+        MutableStateFlow<IncomingCallNotificationHelper.AppNotificationTapEvent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -108,8 +114,10 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         IncomingCallNotificationHelper.ensureNotificationChannel(this)
         handleIncomingCallIntent(intent)
+        handleAppNotificationIntent(intent)
         setContent {
             val pendingCallEvent by pendingCallNotificationEvent.collectAsState()
+            val pendingAppNotifEvent by pendingAppNotificationEvent.collectAsState()
             val prefsStore = remember(applicationContext) { AppPreferencesStore(applicationContext) }
             val themeMode by prefsStore.themeMode.collectAsState(initial = ThemeMode.DARK)
             val uiLanguageCode by prefsStore.uiLanguageCode.collectAsState(initial = "en")
@@ -129,6 +137,8 @@ class MainActivity : ComponentActivity() {
                         AppContent(
                             pendingCallEvent = pendingCallEvent,
                             onConsumeCallEvent = { pendingCallNotificationEvent.value = null },
+                            pendingAppNotificationEvent = pendingAppNotifEvent,
+                            onConsumeAppNotificationEvent = { pendingAppNotificationEvent.value = null },
                             themeMode = themeMode,
                             uiLanguageCode = uiLanguageCode,
                             messageAppearance = messageAppearance,
@@ -169,6 +179,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingCallIntent(intent)
+        handleAppNotificationIntent(intent)
     }
 
     private fun handleIncomingCallIntent(intent: Intent?) {
@@ -176,12 +187,20 @@ class MainActivity : ComponentActivity() {
         IncomingCallNotificationHelper.clearCallExtras(intent)
         pendingCallNotificationEvent.value = parsed
     }
+
+    private fun handleAppNotificationIntent(intent: Intent?) {
+        val parsed = IncomingCallNotificationHelper.parseAppNotificationTapIntent(intent) ?: return
+        IncomingCallNotificationHelper.clearAppNotificationExtras(intent)
+        pendingAppNotificationEvent.value = parsed
+    }
 }
 
 @Composable
 fun AppContent(
     pendingCallEvent: CallNotificationTapEvent? = null,
     onConsumeCallEvent: () -> Unit = {},
+    pendingAppNotificationEvent: IncomingCallNotificationHelper.AppNotificationTapEvent? = null,
+    onConsumeAppNotificationEvent: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
@@ -249,6 +268,8 @@ fun AppContent(
                 onSignOut = signOutCallback,
                 pendingCallEvent = pendingCallEvent,
                 onConsumeCallEvent = onConsumeCallEvent,
+                pendingAppNotificationEvent = pendingAppNotificationEvent,
+                onConsumeAppNotificationEvent = onConsumeAppNotificationEvent,
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
                 messageAppearance = messageAppearance,
@@ -340,6 +361,8 @@ fun PostLoginFlow(
     onSignOut: () -> Unit,
     pendingCallEvent: CallNotificationTapEvent? = null,
     onConsumeCallEvent: () -> Unit = {},
+    pendingAppNotificationEvent: IncomingCallNotificationHelper.AppNotificationTapEvent? = null,
+    onConsumeAppNotificationEvent: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
@@ -517,6 +540,8 @@ fun PostLoginFlow(
                 dashboardViewModel = dashboardViewModel,
                 pendingCallEvent = pendingCallEvent,
                 onConsumeCallEvent = onConsumeCallEvent,
+                pendingAppNotificationEvent = pendingAppNotificationEvent,
+                onConsumeAppNotificationEvent = onConsumeAppNotificationEvent,
                 themeMode = themeMode,
                 uiLanguageCode = uiLanguageCode,
                 messageAppearance = messageAppearance,
@@ -546,6 +571,8 @@ fun TwoDestinationNavigator(
     dashboardViewModel: MainDashboardViewModel,
     pendingCallEvent: CallNotificationTapEvent? = null,
     onConsumeCallEvent: () -> Unit = {},
+    pendingAppNotificationEvent: IncomingCallNotificationHelper.AppNotificationTapEvent? = null,
+    onConsumeAppNotificationEvent: () -> Unit = {},
     themeMode: ThemeMode = ThemeMode.DARK,
     uiLanguageCode: String = "en",
     messageAppearance: MessageAppearanceConfig = MessageAppearanceConfig(),
@@ -603,7 +630,7 @@ fun TwoDestinationNavigator(
 
     LaunchedEffect(lifecycleOwner, currentUserId) {
         while (true) {
-            kotlinx.coroutines.delay(90_000L)
+            kotlinx.coroutines.delay(45_000L)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 dashboardViewModel.setPresence(true, force = true)
             }
@@ -782,7 +809,67 @@ fun TwoDestinationNavigator(
     // null -> SCREEN 1: Main Dashboard
     // non-null -> SCREEN 2: Personal Profile and Private Chat
     var selectedPartner by remember { mutableStateOf<UserProfile?>(null) }
+    var selectedPartnerInitialTab by remember { mutableIntStateOf(0) }
     var showOwnerAdminDashboard by remember { mutableStateOf(false) }
+    var externalDashboardTabRequest by remember { mutableStateOf<SogoBottomTab?>(null) }
+    var externalDashboardChatSubTab by remember { mutableStateOf<Int?>(null) }
+
+    val seededInitialNotificationIds = remember(currentUserId, sessionNonce) { mutableStateOf(false) }
+    val seenSystemNotificationIds = remember(currentUserId, sessionNonce) { mutableSetOf<String>() }
+
+    LaunchedEffect(dashboardState.notifications, dashboardState.notificationPreferences, selectedPartner?.userId) {
+        val list = dashboardState.notifications
+        if (!seededInitialNotificationIds.value) {
+            seenSystemNotificationIds.addAll(list.map { it.notificationId })
+            seededInitialNotificationIds.value = true
+            return@LaunchedEffect
+        }
+        val nowMs = System.currentTimeMillis()
+        for (notif in list) {
+            if (!seenSystemNotificationIds.add(notif.notificationId)) continue
+            if (notif.isRead) continue
+            val createdMs = notif.createdAt?.toDate()?.time ?: nowMs
+            if (nowMs - createdMs > 120_000L) continue
+            if (!NotificationRouter.isTypeEnabled(notif.type, dashboardState.notificationPreferences)) continue
+            if (notif.type in setOf("INCOMING_CALL", "CALL_INCOMING")) continue
+
+            val target = NotificationRouter.resolveTarget(notif)
+            val openChat = NotificationRouter.shouldOpenChatTab(notif.type) ||
+                (target is NotificationDeepLinkTarget.OpenChatPartner && target.openChatTab)
+            val openCalls = target is NotificationDeepLinkTarget.OpenCall
+            val activePartnerId = selectedPartner?.userId
+            if (openChat && !notif.senderId.isNullOrBlank() && notif.senderId == activePartnerId) {
+                continue
+            }
+            IncomingCallNotificationHelper.showAppNotification(
+                context = context,
+                notificationId = notif.notificationId,
+                type = notif.type,
+                title = notif.title,
+                body = notif.body,
+                senderId = notif.senderId,
+                openChatTab = openChat,
+                openCallsHistory = openCalls
+            )
+        }
+    }
+
+    LaunchedEffect(pendingAppNotificationEvent, currentUserId) {
+        val event = pendingAppNotificationEvent ?: return@LaunchedEffect
+        event.notificationId?.let { dashboardViewModel.markNotificationRead(it) }
+        showOwnerAdminDashboard = false
+        if (event.openCallsHistory) {
+            selectedPartner = null
+            externalDashboardChatSubTab = 2
+            externalDashboardTabRequest = SogoBottomTab.MESSAGES
+        } else if (!event.partnerUid.isNullOrBlank()) {
+            dashboardViewModel.resolvePartnerById(event.partnerUid) { resolved ->
+                selectedPartnerInitialTab = if (event.openChatTab) 1 else 0
+                selectedPartner = resolved
+            }
+        }
+        onConsumeAppNotificationEvent()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (selectedPartner == null && showOwnerAdminDashboard) {
@@ -795,7 +882,19 @@ fun TwoDestinationNavigator(
                 viewModel = dashboardViewModel,
                 onSelectMember = { member ->
                     showOwnerAdminDashboard = false
+                    selectedPartnerInitialTab = 0
                     selectedPartner = member
+                },
+                onOpenChatMember = { member ->
+                    showOwnerAdminDashboard = false
+                    selectedPartnerInitialTab = 1
+                    selectedPartner = member
+                },
+                externalTabRequest = externalDashboardTabRequest,
+                externalChatSubTab = externalDashboardChatSubTab,
+                onConsumeExternalTabRequest = {
+                    externalDashboardTabRequest = null
+                    externalDashboardChatSubTab = null
                 },
                 onVideoCallMember = { member ->
                     launchOutgoingCallWithPermission(member, "VIDEO")
@@ -911,6 +1010,7 @@ fun TwoDestinationNavigator(
                     onStartAudioCall = { launchOutgoingCallWithPermission(partner, "AUDIO") },
                     onStartVideoCall = { launchOutgoingCallWithPermission(partner, "VIDEO") },
                     onBlockMember = { dashboardViewModel.blockUser(partner.userId) },
+                    initialTab = selectedPartnerInitialTab,
                     onBack = {
                         chatViewModel.clearActiveChat()
                         if (adMobManager != null) {
@@ -930,8 +1030,8 @@ fun TwoDestinationNavigator(
                 bannerUnitId = adMobManager.bannerUnitId,
                 isSdkReady = isAdSdkInitialized,
                 canRequestAds = canRequestAds,
-                isHidden = callUiState.phase != CallPhase.IDLE,
-                defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 76.dp else 0.dp
+                isHidden = callUiState.phase != CallPhase.IDLE || showOwnerAdminDashboard,
+                defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 82.dp else 0.dp
             )
         }
 

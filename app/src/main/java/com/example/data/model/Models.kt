@@ -326,6 +326,10 @@ data class CallSession(
     val answerSdp: String? = null,
     val durationSeconds: Long = 0L,
     val endedReason: String? = null,
+    val renegotiationOfferSdp: String? = null,
+    val renegotiationAnswerSdp: String? = null,
+    val renegotiationByUid: String? = null,
+    val renegotiationSeq: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

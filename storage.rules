@@ -52,29 +52,51 @@ service firebase.storage {
              request.resource.contentType.matches('audio/(mp4|m4a|x-m4a|aac|ogg|mpeg|mp3|webm|3gpp|wav|x-wav)');
     }
 
-    function isBlockedBetween(uid1, uid2) {
-      return firestore.exists(/databases/(default)/documents/user_blocks/$('block_' + uid1 + '_' + uid2)) ||
-             firestore.exists(/databases/(default)/documents/user_blocks/$('block_' + uid2 + '_' + uid1)) ||
-             firestore.exists(/databases/(default)/documents/blocks/$('block_' + uid1 + '_' + uid2)) ||
-             firestore.exists(/databases/(default)/documents/blocks/$('block_' + uid2 + '_' + uid1));
+    function isBlockedBetweenIn(dbId, uid1, uid2) {
+      return firestore.exists(/databases/$(dbId)/documents/user_blocks/$('block_' + uid1 + '_' + uid2)) ||
+             firestore.exists(/databases/$(dbId)/documents/user_blocks/$('block_' + uid2 + '_' + uid1)) ||
+             firestore.exists(/databases/$(dbId)/documents/blocks/$('block_' + uid1 + '_' + uid2)) ||
+             firestore.exists(/databases/$(dbId)/documents/blocks/$('block_' + uid2 + '_' + uid1));
     }
 
-    function isParticipantListBlocked(participants) {
+    function isBlockedBetween(uid1, uid2) {
+      return isBlockedBetweenIn('ai-studio-android-sogochat-d6957863-dbb1-4924-8f85-bce544f69089', uid1, uid2) ||
+             isBlockedBetweenIn('(default)', uid1, uid2);
+    }
+
+    function isParticipantListBlockedIn(dbId, participants) {
       return participants is list &&
              participants.size() == 2 &&
-             isBlockedBetween(participants[0], participants[1]);
+             isBlockedBetweenIn(dbId, participants[0], participants[1]);
+    }
+
+    function canReadConversationIn(dbId, conversationId) {
+      return firestore.exists(/databases/$(dbId)/documents/conversations/$(conversationId)) &&
+             request.auth.uid in firestore.get(/databases/$(dbId)/documents/conversations/$(conversationId)).data.participantUids;
     }
 
     function canReadConversationMedia(conversationId) {
       return isSignedIn() &&
              isValidId(conversationId) &&
-             firestore.exists(/databases/(default)/documents/conversations/$(conversationId)) &&
-             request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.participantUids;
+             (
+               canReadConversationIn('ai-studio-android-sogochat-d6957863-dbb1-4924-8f85-bce544f69089', conversationId) ||
+               canReadConversationIn('(default)', conversationId)
+             );
+    }
+
+    function canUploadConversationIn(dbId, conversationId) {
+      return firestore.exists(/databases/$(dbId)/documents/conversations/$(conversationId)) &&
+             request.auth.uid in firestore.get(/databases/$(dbId)/documents/conversations/$(conversationId)).data.participantUids &&
+             !isParticipantListBlockedIn(dbId, firestore.get(/databases/$(dbId)/documents/conversations/$(conversationId)).data.participantUids);
     }
 
     function canUploadConversationMedia(conversationId) {
-      return canReadConversationMedia(conversationId) &&
-             !isParticipantListBlocked(firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.participantUids);
+      return isSignedIn() &&
+             isValidId(conversationId) &&
+             (
+               canUploadConversationIn('ai-studio-android-sogochat-d6957863-dbb1-4924-8f85-bce544f69089', conversationId) ||
+               canUploadConversationIn('(default)', conversationId)
+             );
     }
 
     // 1. Profile photos:

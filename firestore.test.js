@@ -921,6 +921,30 @@ test("CallSessions & Candidates: participants can signal free video calls, block
     updatedAt: new Date(),
   }));
 
+  // Either participant can initiate a sequential ICE restart offer while ANSWERED, and the peer can answer
+  await assertSucceeds(aliceDb.collection("call_sessions").doc(callId).update({
+    renegotiationOfferSdp: "v=0\r\no=- 789 3 IN IP4 127.0.0.1\r\n",
+    renegotiationAnswerSdp: null,
+    renegotiationByUid: ALICE_UID,
+    renegotiationSeq: 1,
+    updatedAt: new Date(),
+  }));
+
+  // Forged renegotiationByUid or skipping sequence number is rejected
+  await assertFails(bobDb.collection("call_sessions").doc(callId).update({
+    renegotiationOfferSdp: "v=0\r\no=- 999 4 IN IP4 127.0.0.1\r\n",
+    renegotiationAnswerSdp: null,
+    renegotiationByUid: ALICE_UID,
+    renegotiationSeq: 2,
+    updatedAt: new Date(),
+  }));
+
+  // Peer Bob can answer Alice's ICE restart offer
+  await assertSucceeds(bobDb.collection("call_sessions").doc(callId).update({
+    renegotiationAnswerSdp: "v=0\r\no=- 790 3 IN IP4 127.0.0.1\r\n",
+    updatedAt: new Date(),
+  }));
+
   // Cannot decline an already ANSWERED call
   await assertFails(bobDb.collection("call_sessions").doc(callId).update({
     status: "DECLINED",

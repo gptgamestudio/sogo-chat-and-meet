@@ -512,7 +512,13 @@ class ChatViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = e.message ?: "Failed to send message.") }
+                _uiState.update { state ->
+                    state.copy(
+                        inputText = if (state.inputText.isBlank()) text else state.inputText,
+                        replyingToMessage = state.replyingToMessage ?: replyTarget,
+                        errorMessage = e.message ?: "Failed to send message."
+                    )
+                }
             } finally {
                 _uiState.update { it.copy(isSending = false) }
             }

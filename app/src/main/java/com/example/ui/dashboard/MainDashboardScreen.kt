@@ -68,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,6 +99,7 @@ import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.dating.NotificationDeepLinkTarget
+import com.example.data.dating.NotificationRouter
 import com.example.data.model.FriendStatus
 import com.example.data.model.StoryRecord
 import com.example.data.model.UserProfile
@@ -141,6 +143,7 @@ import kotlinx.coroutines.launch
 fun MainDashboardScreen(
     viewModel: MainDashboardViewModel,
     onSelectMember: (UserProfile) -> Unit,
+    onOpenChatMember: (UserProfile) -> Unit = onSelectMember,
     onVideoCallMember: (UserProfile) -> Unit = {},
     onAudioCallMember: (UserProfile) -> Unit = {},
     coroutineScope: CoroutineScope,
@@ -152,6 +155,9 @@ fun MainDashboardScreen(
     onBoostProfile: () -> Unit = {},
     onDirectoryClosed: () -> Unit = {},
     onOpenOwnerAdmin: () -> Unit = {},
+    externalTabRequest: SogoBottomTab? = null,
+    externalChatSubTab: Int? = null,
+    onConsumeExternalTabRequest: () -> Unit = {},
     appUpdateState: AppUpdateCheckState = AppUpdateCheckState.Idle,
     isAppUpdateBannerDismissed: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
@@ -195,6 +201,15 @@ fun MainDashboardScreen(
     var chatInitialSubTab by remember { mutableIntStateOf(0) }
     var editedLanguages by remember { mutableStateOf<List<String>?>(null) }
     var editedPreferredLanguage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(externalTabRequest, externalChatSubTab) {
+        val targetTab = externalTabRequest ?: return@LaunchedEffect
+        if (targetTab == SogoBottomTab.MESSAGES && externalChatSubTab != null) {
+            chatInitialSubTab = externalChatSubTab
+        }
+        activeBottomTab = targetTab
+        onConsumeExternalTabRequest()
+    }
 
     if (activeBottomTab != SogoBottomTab.HOME || discoverSubMode != DiscoverSubMode.SWIPE) {
         BackHandler {
@@ -410,7 +425,7 @@ fun MainDashboardScreen(
             matchRecord = matchRecord,
             onChatNow = {
                 viewModel.dismissMatchCelebration()
-                onSelectMember(matchedMember)
+                onOpenChatMember(matchedMember)
             },
             onVideoCallNow = {
                 viewModel.dismissMatchCelebration()
@@ -468,7 +483,7 @@ fun MainDashboardScreen(
             onDismiss = { showConversationsInbox = false },
             onSelectPartner = { member ->
                 showConversationsInbox = false
-                onSelectMember(member)
+                onOpenChatMember(member)
             },
             onHideConversation = { convId -> viewModel.hideConversation(convId) }
         )
@@ -485,7 +500,7 @@ fun MainDashboardScreen(
                 showNotificationsInbox = false
                 onSelectMember(member)
             },
-            onRouteNotification = { _, target ->
+            onRouteNotification = { notif, target ->
                 showNotificationsInbox = false
                 when (target) {
                     NotificationDeepLinkTarget.OpenLikes -> {
@@ -497,8 +512,13 @@ fun MainDashboardScreen(
                         activeBottomTab = SogoBottomTab.FRIENDS
                     }
                     is NotificationDeepLinkTarget.OpenChatPartner -> {
+                        val openChat = target.openChatTab || NotificationRouter.shouldOpenChatTab(notif.type)
                         viewModel.resolvePartnerById(target.partnerUid) { resolved ->
-                            onSelectMember(resolved)
+                            if (openChat) {
+                                onOpenChatMember(resolved)
+                            } else {
+                                onSelectMember(resolved)
+                            }
                         }
                     }
                     is NotificationDeepLinkTarget.OpenCall -> {
@@ -1615,7 +1635,7 @@ fun MainDashboardScreen(
                         ChatAndCallHistoryTab(
                             uiState = uiState,
                             initialSubTab = chatInitialSubTab,
-                            onSelectPartner = onSelectMember,
+                            onSelectPartner = onOpenChatMember,
                             onHideConversation = { convId -> viewModel.hideConversation(convId) },
                             onCallBack = { partner, callType ->
                                 if (callType.equals("VIDEO", ignoreCase = true)) {

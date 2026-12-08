@@ -727,7 +727,7 @@ service cloud.firestore {
              (!('senderId' in data) || data.senderId == null || isValidId(data.senderId)) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
-             data.type in ['CHAT_MESSAGE', 'PROFILE_VISIT', 'PROFILE_LIKE', 'FRIEND_REQUEST', 'FRIEND_ACCEPTED', 'SAY_HI', 'DATING_LIKE', 'SUPER_LIKE', 'MUTUAL_MATCH', 'INCOMING_CALL', 'ACTIVITY_REACTION', 'ACTIVITY_COMMENT', 'NEW_FOLLOWER', 'COMMENT_REPLY', 'STORY_REPLY', 'COMMUNITY_ACTIVITY', 'SYSTEM'] &&
+             data.type in ['CHAT_MESSAGE', 'PROFILE_VISIT', 'PROFILE_LIKE', 'FRIEND_REQUEST', 'FRIEND_ACCEPTED', 'SAY_HI', 'DATING_LIKE', 'SUPER_LIKE', 'MUTUAL_MATCH', 'INCOMING_CALL', 'MISSED_CALL', 'ACTIVITY_REACTION', 'ACTIVITY_COMMENT', 'NEW_FOLLOWER', 'COMMENT_REPLY', 'STORY_REPLY', 'COMMUNITY_ACTIVITY', 'SYSTEM'] &&
              (!('data' in data) || data.data == null || (data.data is string && data.data.size() <= 500)) &&
              data.isRead is bool;
     }
@@ -963,6 +963,10 @@ service cloud.firestore {
              data.status in ['RINGING', 'ANSWERED', 'DECLINED', 'ENDED'] &&
              data.offerSdp is string && data.offerSdp.size() >= 1 && data.offerSdp.size() <= 50000 &&
              (!('answerSdp' in data) || data.answerSdp == null || (data.answerSdp is string && data.answerSdp.size() <= 50000)) &&
+             (!('renegotiationOfferSdp' in data) || data.renegotiationOfferSdp == null || (data.renegotiationOfferSdp is string && data.renegotiationOfferSdp.size() <= 50000)) &&
+             (!('renegotiationAnswerSdp' in data) || data.renegotiationAnswerSdp == null || (data.renegotiationAnswerSdp is string && data.renegotiationAnswerSdp.size() <= 50000)) &&
+             (!('renegotiationByUid' in data) || data.renegotiationByUid == null || (isValidId(data.renegotiationByUid) && data.renegotiationByUid in data.participantUids)) &&
+             (!('renegotiationSeq' in data) || (data.renegotiationSeq is int && data.renegotiationSeq >= 0 && data.renegotiationSeq <= 1000)) &&
              (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400)) &&
              (!('endedReason' in data) || data.endedReason == null || (data.endedReason is string && data.endedReason.size() <= 80));
     }
@@ -998,9 +1002,10 @@ service cloud.firestore {
                        incoming().callerId == request.auth.uid &&
                        incoming().status == 'RINGING' &&
                        incoming().keys().hasAll(['callId', 'callerId', 'callerName', 'calleeId', 'calleeName', 'participantUids', 'callType', 'status', 'offerSdp', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['callId', 'callerId', 'callerName', 'callerPhotoUrl', 'calleeId', 'calleeName', 'calleePhotoUrl', 'participantUids', 'callType', 'status', 'offerSdp', 'answerSdp', 'durationSeconds', 'endedReason', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callId', 'callerId', 'callerName', 'callerPhotoUrl', 'calleeId', 'calleeName', 'calleePhotoUrl', 'participantUids', 'callType', 'status', 'offerSdp', 'answerSdp', 'renegotiationOfferSdp', 'renegotiationAnswerSdp', 'renegotiationByUid', 'renegotiationSeq', 'durationSeconds', 'endedReason', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (!('renegotiationSeq' in incoming()) || incoming().renegotiationSeq == 0) &&
                        isValidCallSession(incoming()) &&
                        !isBlockedBetween(incoming().callerId, incoming().calleeId) &&
                        isCalleeAcceptingCall(incoming().callerId, incoming().calleeId);
@@ -1030,6 +1035,29 @@ service cloud.firestore {
                           existing().status == 'RINGING' &&
                           incoming().status == 'DECLINED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationSeconds', 'endedReason', 'updatedAt'])) ||
+                         (existing().status == 'ANSWERED' &&
+                          incoming().status == 'ANSWERED' &&
+                          incoming().answerSdp == existing().answerSdp &&
+                          incoming().renegotiationByUid == request.auth.uid &&
+                          incoming().renegotiationOfferSdp is string && incoming().renegotiationOfferSdp.size() >= 1 &&
+                          incoming().renegotiationAnswerSdp == null &&
+                          incoming().renegotiationSeq is int &&
+                          (
+                            (!('renegotiationSeq' in existing()) && incoming().renegotiationSeq == 1) ||
+                            ('renegotiationSeq' in existing() && existing().renegotiationSeq is int && incoming().renegotiationSeq == existing().renegotiationSeq + 1)
+                          ) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['renegotiationOfferSdp', 'renegotiationAnswerSdp', 'renegotiationByUid', 'renegotiationSeq', 'updatedAt'])) ||
+                         (existing().status == 'ANSWERED' &&
+                          incoming().status == 'ANSWERED' &&
+                          incoming().answerSdp == existing().answerSdp &&
+                          'renegotiationByUid' in existing() &&
+                          existing().renegotiationByUid is string &&
+                          existing().renegotiationByUid != request.auth.uid &&
+                          incoming().renegotiationByUid == existing().renegotiationByUid &&
+                          incoming().renegotiationOfferSdp == existing().renegotiationOfferSdp &&
+                          incoming().renegotiationSeq == existing().renegotiationSeq &&
+                          incoming().renegotiationAnswerSdp is string && incoming().renegotiationAnswerSdp.size() >= 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['renegotiationAnswerSdp', 'updatedAt'])) ||
                          (incoming().status == 'ENDED' &&
                           existing().status in ['RINGING', 'ANSWERED'] &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationSeconds', 'endedReason', 'updatedAt']))

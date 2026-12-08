@@ -278,36 +278,46 @@ object DatingDiscoveryEngine {
 sealed interface NotificationDeepLinkTarget {
     data object OpenLikes : NotificationDeepLinkTarget
     data object OpenMatches : NotificationDeepLinkTarget
-    data class OpenChatPartner(val partnerUid: String) : NotificationDeepLinkTarget
+    data class OpenChatPartner(val partnerUid: String, val openChatTab: Boolean = false) : NotificationDeepLinkTarget
     data class OpenCall(val partnerUid: String?, val callId: String?) : NotificationDeepLinkTarget
     data object DismissOnly : NotificationDeepLinkTarget
 }
 
 object NotificationRouter {
+    fun shouldOpenChatTab(type: String): Boolean =
+        type.trim().uppercase() in setOf("CHAT_MESSAGE", "SAY_HI", "STORY_REPLY")
+
     fun resolveTarget(notification: NotificationRecord): NotificationDeepLinkTarget {
         val senderUid = notification.senderId?.takeIf { it.isNotBlank() }
             ?: notification.data?.takeIf { it.isNotBlank() && !it.startsWith("conv_") && !it.startsWith("call_") }
         return when (notification.type.trim().uppercase()) {
             "DATING_LIKE", "SUPER_LIKE", "PROFILE_LIKE", "FRIEND_REQUEST" -> NotificationDeepLinkTarget.OpenLikes
             "MUTUAL_MATCH", "FRIEND_ACCEPTED" -> {
-                if (senderUid != null && notification.type == "MUTUAL_MATCH") {
-                    NotificationDeepLinkTarget.OpenMatches
-                } else {
-                    NotificationDeepLinkTarget.OpenMatches
-                }
+                NotificationDeepLinkTarget.OpenMatches
             }
-            "CHAT_MESSAGE", "SAY_HI", "PROFILE_VISIT", "ACTIVITY_REACTION", "ACTIVITY_COMMENT",
-            "NEW_FOLLOWER", "COMMENT_REPLY", "STORY_REPLY", "COMMUNITY_ACTIVITY" -> {
+            "CHAT_MESSAGE", "SAY_HI", "STORY_REPLY",
+            "PROFILE_VISIT", "ACTIVITY_REACTION", "ACTIVITY_COMMENT",
+            "NEW_FOLLOWER", "COMMENT_REPLY", "COMMUNITY_ACTIVITY" -> {
                 if (senderUid != null) {
                     NotificationDeepLinkTarget.OpenChatPartner(senderUid)
                 } else {
                     NotificationDeepLinkTarget.DismissOnly
                 }
             }
-            "INCOMING_CALL" -> NotificationDeepLinkTarget.OpenCall(
+            "INCOMING_CALL", "MISSED_CALL" -> NotificationDeepLinkTarget.OpenCall(
                 partnerUid = senderUid,
                 callId = notification.data?.takeIf { it.startsWith("call_") }
             )
+            "SYSTEM" -> {
+                val callId = notification.data?.takeIf { it.startsWith("call_") }
+                if (callId != null) {
+                    NotificationDeepLinkTarget.OpenCall(partnerUid = senderUid, callId = callId)
+                } else if (senderUid != null) {
+                    NotificationDeepLinkTarget.OpenChatPartner(senderUid)
+                } else {
+                    NotificationDeepLinkTarget.DismissOnly
+                }
+            }
             else -> {
                 if (senderUid != null) NotificationDeepLinkTarget.OpenChatPartner(senderUid)
                 else NotificationDeepLinkTarget.DismissOnly
@@ -319,7 +329,7 @@ object NotificationRouter {
         "CHAT_MESSAGE", "SAY_HI" -> prefs.chatMessagesEnabled
         "DATING_LIKE", "SUPER_LIKE", "PROFILE_LIKE" -> prefs.likesEnabled
         "MUTUAL_MATCH" -> prefs.matchesEnabled
-        "INCOMING_CALL" -> prefs.callsEnabled
+        "INCOMING_CALL", "MISSED_CALL" -> prefs.callsEnabled
         "FRIEND_REQUEST", "FRIEND_ACCEPTED" -> prefs.friendRequestsEnabled
         "NEW_FOLLOWER" -> prefs.followersEnabled
         "ACTIVITY_REACTION", "ACTIVITY_COMMENT" -> prefs.activityAlertsEnabled

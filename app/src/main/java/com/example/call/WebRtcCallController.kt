@@ -140,6 +140,12 @@ class CallViewModel(
     private var activeIceConfig: ResolvedIceConfiguration? = null
     private var lastIceRefreshElapsedMs: Long = 0L
     private var iceRefreshAttempts: Int = 0
+    private var appliedRenegotiationOfferSeq: Long = 0L
+    private var appliedRenegotiationAnswerSeq: Long = 0L
+    private var nextRenegotiationSeq: Long = 0L
+
+    @Volatile
+    private var isRenegotiationInProgress: Boolean = false
 
     private val processedCandidateIds = Collections.synchronizedSet(mutableSetOf<String>())
     private val pendingRemoteCandidates = Collections.synchronizedList(mutableListOf<IceCandidate>())
@@ -166,6 +172,7 @@ class CallViewModel(
 
     private var previousAudioMode: Int? = null
     private var previousSpeakerState: Boolean? = null
+    private var isBluetoothScoStarted: Boolean = false
     private var callAudioFocusRequest: AudioFocusRequest? = null
     internal var hasCallAudioFocus: Boolean = false
         private set
@@ -236,6 +243,19 @@ class CallViewModel(
             val match = sessions.firstOrNull { it.callId == currentCallId }
             if (match == null || match.status == "ENDED" || match.status == "DECLINED") {
                 IncomingCallNotificationHelper.cancelCallNotification(getApplication(), currentCallId)
+                if (currentPhase == CallPhase.RINGING_INCOMING &&
+                    match != null &&
+                    match.status == "ENDED" &&
+                    match.callerId != myUid
+                ) {
+                    IncomingCallNotificationHelper.showMissedCallNotification(
+                        context = getApplication(),
+                        callId = match.callId,
+                        callerName = match.callerName,
+                        callerId = match.callerId,
+                        callType = match.callType
+                    )
+                }
                 val declined = match?.status == "DECLINED"
                 val endNotice = if (declined) {
                     "Call was declined."
@@ -260,6 +280,29 @@ class CallViewModel(
                 ringTimeoutJob?.cancel()
                 ringTimeoutJob = null
                 applyRemoteAnswer(match)
+            }
+
+            if (match.status == "ANSWERED" && match.renegotiationSeq > 0L) {
+                if (match.renegotiationSeq > nextRenegotiationSeq) {
+                    nextRenegotiationSeq = match.renegotiationSeq
+                }
+                if (!match.renegotiationOfferSdp.isNullOrBlank() &&
+                    match.renegotiationByUid != null &&
+                    match.renegotiationByUid != myUid &&
+                    match.renegotiationAnswerSdp.isNullOrBlank() &&
+                    match.renegotiationSeq > appliedRenegotiationOfferSeq &&
+                    peerConnection != null &&
+                    !isRenegotiationInProgress
+                ) {
+                    applyIncomingRenegotiationOffer(match)
+                } else if (!match.renegotiationAnswerSdp.isNullOrBlank() &&
+                    match.renegotiationByUid == myUid &&
+                    match.renegotiationSeq > appliedRenegotiationAnswerSeq &&
+                    peerConnection != null &&
+                    !isRenegotiationInProgress
+                ) {
+                    applyIncomingRenegotiationAnswer(match)
+                }
             }
             return
         }
@@ -721,6 +764,14 @@ class CallViewModel(
                 dismissedCallIds.add(callId)
                 ringtonePlayer.stopIfCallMatches(callId)
                 IncomingCallNotificationHelper.cancelCallNotification(getApplication(), callId)
+                val snapshotState = _uiState.value
+                IncomingCallNotificationHelper.showMissedCallNotification(
+                    context = getApplication(),
+                    callId = callId,
+                    callerName = snapshotState.peerName,
+                    callerId = snapshotState.callSession?.callerId.orEmpty(),
+                    callType = snapshotState.callType
+                )
                 teardownWebRtcAndShowEnded(
                     statusText = "Missed Call",
                     errorNotice = "Missed incoming call."
@@ -972,7 +1023,8 @@ class CallViewModel(
         nowElapsedMs: Long = SystemClock.elapsedRealtime()
     ): Boolean {
         val state = _uiState.value
-        if (activeCallId == null || state.phase == CallPhase.IDLE || state.phase == CallPhase.ENDED) return false
+        val callId = activeCallId ?: return false
+        if (state.phase == CallPhase.IDLE || state.phase == CallPhase.ENDED) return false
         if (!state.deviceNetwork.isOnlineWithInternet) return false
         if (iceRefreshAttempts >= MAX_ICE_REFRESH_ATTEMPTS) return false
         if (lastIceRefreshElapsedMs != 0L && (nowElapsedMs - lastIceRefreshElapsedMs) < ICE_REFRESH_COOLDOWN_MS) {
@@ -995,12 +1047,97 @@ class CallViewModel(
         if (iceState == PeerConnection.IceConnectionState.DISCONNECTED ||
             iceState == PeerConnection.IceConnectionState.FAILED
         ) {
-            // Note: restartIce() flags libwebrtc ICE transport recovery; continual candidate gathering
-            // trickles candidates across existing call_sessions/{callId}/candidates rules without
-            // breaking immutable offerSdp/answerSdp rules.
             runCatching { pc.restartIce() }
         }
+
+        val canSignalIceRestart = (state.phase == CallPhase.CONNECTED ||
+            isAnswerApplied ||
+            state.callSession?.status == "ANSWERED") &&
+            runCatching { pc.signalingState() == PeerConnection.SignalingState.STABLE }.getOrDefault(false) &&
+            !isRenegotiationInProgress
+
+        if (canSignalIceRestart) {
+            val seq = nextRenegotiationSeq + 1L
+            nextRenegotiationSeq = seq
+            isRenegotiationInProgress = true
+            viewModelScope.launch {
+                try {
+                    val offer = createSdpOffer(
+                        pc = pc,
+                        enableVideo = state.callType == "VIDEO",
+                        iceRestart = true
+                    )
+                    setLocalSdp(pc, offer)
+                    withContext(ioDispatcher) {
+                        repository.sendCallRenegotiationOffer(callId, offer.description, seq)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cross-peer ICE restart offer skipped ($reason): ${e.message}")
+                } finally {
+                    isRenegotiationInProgress = false
+                }
+            }
+        }
         return true
+    }
+
+    private fun applyIncomingRenegotiationOffer(session: CallSession) {
+        val pc = peerConnection ?: return
+        val offerSdp = session.renegotiationOfferSdp ?: return
+        val seq = session.renegotiationSeq
+        if (isRenegotiationInProgress) return
+        val currentSigState = runCatching { pc.signalingState() }.getOrNull()
+        if (currentSigState != PeerConnection.SignalingState.STABLE) return
+
+        isRenegotiationInProgress = true
+        appliedRenegotiationOfferSeq = seq
+        viewModelScope.launch {
+            try {
+                val remoteOffer = SessionDescription(SessionDescription.Type.OFFER, offerSdp)
+                setRemoteSdp(pc, remoteOffer)
+                isRemoteDescriptionSet = true
+                drainPendingRemoteCandidates(pc)
+                val answer = createSdpAnswer(pc)
+                setLocalSdp(pc, answer)
+                withContext(ioDispatcher) {
+                    repository.sendCallRenegotiationAnswer(session.callId, answer.description)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed handling peer ICE restart offer: ${e.message}")
+            } finally {
+                isRenegotiationInProgress = false
+            }
+        }
+    }
+
+    private fun applyIncomingRenegotiationAnswer(session: CallSession) {
+        val pc = peerConnection ?: return
+        val answerSdp = session.renegotiationAnswerSdp ?: return
+        val seq = session.renegotiationSeq
+        if (isRenegotiationInProgress) return
+        val currentSigState = runCatching { pc.signalingState() }.getOrNull()
+        if (currentSigState != PeerConnection.SignalingState.HAVE_LOCAL_OFFER) return
+
+        isRenegotiationInProgress = true
+        appliedRenegotiationAnswerSeq = seq
+        viewModelScope.launch {
+            try {
+                val remoteAnswer = SessionDescription(SessionDescription.Type.ANSWER, answerSdp)
+                setRemoteSdp(pc, remoteAnswer)
+                isRemoteDescriptionSet = true
+                drainPendingRemoteCandidates(pc)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed applying ICE restart answer: ${e.message}")
+            } finally {
+                isRenegotiationInProgress = false
+            }
+        }
     }
 
     internal fun handleIceConnectionStateChanged(newState: PeerConnection.IceConnectionState?) {
@@ -1445,6 +1582,28 @@ class CallViewModel(
                     am.clearCommunicationDevice()
                 }
             }
+        } else {
+            runCatching {
+                val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                val hasWiredHeadset = outputs.any {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                }
+                val hasBluetoothHeadset = outputs.any {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                }
+                @Suppress("DEPRECATION")
+                if (!speakerOn && !hasWiredHeadset && hasBluetoothHeadset) {
+                    am.startBluetoothSco()
+                    am.isBluetoothScoOn = true
+                    isBluetoothScoStarted = true
+                } else if (isBluetoothScoStarted) {
+                    am.isBluetoothScoOn = false
+                    am.stopBluetoothSco()
+                    isBluetoothScoStarted = false
+                }
+            }
         }
         runCatching {
             @Suppress("DEPRECATION")
@@ -1483,6 +1642,13 @@ class CallViewModel(
             if (am != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching { am.clearCommunicationDevice() }
+                } else if (isBluetoothScoStarted) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        am.isBluetoothScoOn = false
+                        @Suppress("DEPRECATION")
+                        am.stopBluetoothSco()
+                    }
                 }
                 previousAudioMode?.let { am.mode = it }
                 previousSpeakerState?.let {
@@ -1501,6 +1667,7 @@ class CallViewModel(
                 }
             }
         }
+        isBluetoothScoStarted = false
         callAudioFocusRequest = null
         hasCallAudioFocus = false
         previousAudioMode = null
@@ -1509,11 +1676,15 @@ class CallViewModel(
 
     private suspend fun createSdpOffer(
         pc: PeerConnection,
-        enableVideo: Boolean
+        enableVideo: Boolean,
+        iceRestart: Boolean = false
     ): SessionDescription = suspendCancellableCoroutine { cont ->
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (enableVideo) "true" else "false"))
+            if (iceRestart) {
+                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            }
         }
         pc.createOffer(object : SdpObserver {
             override fun onCreateSuccess(sdp: SessionDescription?) {
@@ -1606,6 +1777,10 @@ class CallViewModel(
         activeIceConfig = null
         lastIceRefreshElapsedMs = 0L
         iceRefreshAttempts = 0
+        appliedRenegotiationOfferSeq = 0L
+        appliedRenegotiationAnswerSeq = 0L
+        nextRenegotiationSeq = 0L
+        isRenegotiationInProgress = false
 
         isStartingCall.set(false)
         activeCallId = null

@@ -287,7 +287,9 @@ fun NotificationsInboxSheet(
                     "STORY_REACTION", "STORY_REPLY", "COMMUNITY_ACTIVITY"
                 )
             }
-            "CALLS" -> notifications.filter { it.type == "INCOMING_CALL" }
+            "CALLS" -> notifications.filter {
+                it.type in setOf("INCOMING_CALL", "MISSED_CALL")
+            }
             else -> notifications
         }
     }

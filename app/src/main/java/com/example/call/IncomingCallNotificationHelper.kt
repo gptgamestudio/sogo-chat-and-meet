@@ -65,6 +65,10 @@ object IncomingCallNotificationHelper {
     const val CHANNEL_NAME = "Incoming Video & Voice Calls"
     const val ONGOING_CHANNEL_ID = "sogo_ongoing_calls"
     const val ONGOING_CHANNEL_NAME = "Ongoing Calls"
+    const val MESSAGES_CHANNEL_ID = "sogo_messages_v1"
+    const val MESSAGES_CHANNEL_NAME = "Messages & Chat"
+    const val SOCIAL_CHANNEL_ID = "sogo_social_alerts_v1"
+    const val SOCIAL_CHANNEL_NAME = "Calls, Likes & Matches"
 
     const val EXTRA_CALL_ID = "sogo_extra_call_id"
     const val EXTRA_CALLER_ID = "sogo_extra_caller_id"
@@ -73,6 +77,11 @@ object IncomingCallNotificationHelper {
     const val EXTRA_CALLER_PHOTO_URL = "sogo_extra_caller_photo_url"
     const val EXTRA_CALL_TYPE = "sogo_extra_call_type"
     const val EXTRA_CALL_ACTION = "sogo_extra_call_action"
+
+    const val EXTRA_DEEP_LINK_PARTNER_UID = "sogo_extra_deep_link_partner_uid"
+    const val EXTRA_DEEP_LINK_OPEN_CHAT = "sogo_extra_deep_link_open_chat"
+    const val EXTRA_DEEP_LINK_OPEN_CALLS = "sogo_extra_deep_link_open_calls"
+    const val EXTRA_DEEP_LINK_NOTIFICATION_ID = "sogo_extra_deep_link_notif_id"
 
     const val ACTION_OPEN = "OPEN"
     const val ACTION_ACCEPT = "ACCEPT"
@@ -219,6 +228,30 @@ object IncomingCallNotificationHelper {
                 setShowBadge(false)
             }
             manager.createNotificationChannel(ongoing)
+        }
+
+        if (manager.getNotificationChannel(MESSAGES_CHANNEL_ID) == null) {
+            val messagesChannel = NotificationChannel(
+                MESSAGES_CHANNEL_ID,
+                MESSAGES_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts for new private messages and replies in SOGO."
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(messagesChannel)
+        }
+
+        if (manager.getNotificationChannel(SOCIAL_CHANNEL_ID) == null) {
+            val socialChannel = NotificationChannel(
+                SOCIAL_CHANNEL_ID,
+                SOCIAL_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Missed calls, matches, likes, and friend alerts."
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(socialChannel)
         }
     }
 
@@ -370,6 +403,138 @@ object IncomingCallNotificationHelper {
         runCatching {
             NotificationManagerCompat.from(context).cancel(notificationIdForCall(callId))
         }
+    }
+
+    data class AppNotificationTapEvent(
+        val partnerUid: String?,
+        val openChatTab: Boolean,
+        val openCallsHistory: Boolean,
+        val notificationId: String?
+    )
+
+    fun showMissedCallNotification(
+        context: Context,
+        callId: String,
+        callerName: String,
+        callerId: String,
+        callType: String
+    ): Boolean {
+        ensureNotificationChannel(context)
+        if (!canPostNotifications(context)) return false
+        val safeName = SogoEmojiTextHelper.safeTruncate(callerName.ifBlank { "SOGO Member" }, 60)
+        val isVideo = callType.equals("VIDEO", ignoreCase = true)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_DEEP_LINK_OPEN_CALLS, true)
+            if (SAFE_ID_REGEX.matches(callerId)) {
+                putExtra(EXTRA_DEEP_LINK_PARTNER_UID, callerId)
+            }
+        }
+        val requestCode = 30_000 + (callId.hashCode() and 0x7FFF)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, SOCIAL_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(if (isVideo) "Missed video call" else "Missed voice call")
+            .setContentText("From $safeName")
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(requestCode, notification)
+            true
+        } catch (se: SecurityException) {
+            Log.w(TAG, "SecurityException posting missed call notification: ${se.message}")
+            false
+        }
+    }
+
+    fun showAppNotification(
+        context: Context,
+        notificationId: String,
+        type: String,
+        title: String,
+        body: String,
+        senderId: String?,
+        openChatTab: Boolean,
+        openCallsHistory: Boolean
+    ): Boolean {
+        if (notificationId.isBlank()) return false
+        ensureNotificationChannel(context)
+        if (!canPostNotifications(context)) return false
+
+        val isChatAlert = type in setOf("CHAT_MESSAGE", "SAY_HI", "MESSAGE_REQUEST", "STORY_REPLY")
+        val channelId = if (isChatAlert) MESSAGES_CHANNEL_ID else SOCIAL_CHANNEL_ID
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_DEEP_LINK_NOTIFICATION_ID, notificationId)
+            if (!senderId.isNullOrBlank() && SAFE_ID_REGEX.matches(senderId)) {
+                putExtra(EXTRA_DEEP_LINK_PARTNER_UID, senderId)
+                putExtra(EXTRA_DEEP_LINK_OPEN_CHAT, openChatTab)
+            }
+            if (openCallsHistory) {
+                putExtra(EXTRA_DEEP_LINK_OPEN_CALLS, true)
+            }
+        }
+        val notifIntId = 40_000 + (notificationId.hashCode() and 0x7FFF)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifIntId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val safeTitle = SogoEmojiTextHelper.safeTruncate(title.ifBlank { "SOGO Chat & Meet" }, 64)
+        val safeBody = SogoEmojiTextHelper.safeTruncate(body.ifBlank { "You have a new update." }, 180)
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(safeBody))
+            .setCategory(if (isChatAlert) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(if (isChatAlert) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(notifIntId, notification)
+            true
+        } catch (se: SecurityException) {
+            Log.w(TAG, "SecurityException posting app notification: ${se.message}")
+            false
+        }
+    }
+
+    fun parseAppNotificationTapIntent(intent: Intent?): AppNotificationTapEvent? {
+        if (intent == null) return null
+        val partnerUid = intent.getStringExtra(EXTRA_DEEP_LINK_PARTNER_UID)
+            ?.trim()
+            ?.takeIf { SAFE_ID_REGEX.matches(it) }
+        val openChatTab = intent.getBooleanExtra(EXTRA_DEEP_LINK_OPEN_CHAT, false)
+        val openCallsHistory = intent.getBooleanExtra(EXTRA_DEEP_LINK_OPEN_CALLS, false)
+        val notifId = intent.getStringExtra(EXTRA_DEEP_LINK_NOTIFICATION_ID)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        if (partnerUid == null && !openCallsHistory) return null
+        return AppNotificationTapEvent(
+            partnerUid = partnerUid,
+            openChatTab = openChatTab,
+            openCallsHistory = openCallsHistory,
+            notificationId = notifId
+        )
+    }
+
+    fun clearAppNotificationExtras(intent: Intent?) {
+        intent ?: return
+        intent.removeExtra(EXTRA_DEEP_LINK_PARTNER_UID)
+        intent.removeExtra(EXTRA_DEEP_LINK_OPEN_CHAT)
+        intent.removeExtra(EXTRA_DEEP_LINK_OPEN_CALLS)
+        intent.removeExtra(EXTRA_DEEP_LINK_NOTIFICATION_ID)
     }
 
     fun buildMainActivityTapIntent(

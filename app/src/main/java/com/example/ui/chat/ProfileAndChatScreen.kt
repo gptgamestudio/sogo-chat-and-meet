@@ -62,8 +62,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -101,6 +103,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -170,6 +173,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextWhite
 import java.text.SimpleDateFormat
 import java.util.Locale
+import android.media.MediaPlayer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,6 +198,7 @@ fun ProfileAndChatScreen(
     onSaveMessageAppearance: (MessageAppearanceConfig) -> Unit = {},
     onResetMessageAppearance: () -> Unit = {},
     onBlockMember: (() -> Unit)? = null,
+    initialTab: Int = 0,
     onBack: () -> Unit
 ) {
     // Hardware and gesture Back Handler returning to Main Dashboard
@@ -210,7 +215,7 @@ fun ProfileAndChatScreen(
         viewModel.sendImageMessage(dataUri)
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(partner.userId, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var showEmojiDrawer by remember { mutableStateOf(false) }
     var showIcebreakers by remember { mutableStateOf(false) }
     var showMessageSearch by remember { mutableStateOf(false) }
@@ -1353,14 +1358,14 @@ fun ProfileAndChatScreen(
                                         }
                                         Spacer(modifier = Modifier.height(12.dp))
                                         Text(
-                                            text = "Private End-to-End Chat",
+                                            text = "Private Chat",
                                             color = palette.textPrimary,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "Say kumusta to ${partner.displayName}! Messages are private and securely stored.",
+                                            text = "Say kumusta to ${partner.displayName}! Messages are private between you and ${partner.displayName}.",
                                             color = palette.textMuted,
                                             fontSize = 12.sp,
                                             textAlign = TextAlign.Center
@@ -1682,7 +1687,7 @@ fun ProfileAndChatScreen(
             val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             if (!imeOpen) {
                 // Keep Chat Input Bar & Emoji Drawer clear above MovableBottomAdBanner
-                Spacer(modifier = Modifier.height(78.dp))
+                Spacer(modifier = Modifier.height(92.dp))
             }
             }
         }
@@ -2622,7 +2627,7 @@ fun MemberProfileDetailsView(
             }
         }
 
-        Spacer(modifier = Modifier.height(84.dp))
+        Spacer(modifier = Modifier.height(96.dp))
         }
     }
 }
@@ -2858,22 +2863,98 @@ fun ChatMessageBubble(
                             }
                         }
                         "VOICE" -> {
+                            val audioUrl = message.mediaUrl?.trim().takeIf { !it.isNullOrBlank() }
+                            var isPlayingVoice by remember(message.messageId, audioUrl) { mutableStateOf(false) }
+                            var voicePlaybackError by remember(message.messageId) { mutableStateOf(false) }
+                            val activeVoicePlayer = remember(message.messageId) { mutableStateOf<MediaPlayer?>(null) }
+
+                            DisposableEffect(message.messageId) {
+                                onDispose {
+                                    runCatching {
+                                        activeVoicePlayer.value?.stop()
+                                    }
+                                    runCatching {
+                                        activeVoicePlayer.value?.release()
+                                    }
+                                    activeVoicePlayer.value = null
+                                }
+                            }
+
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isFromMe) GoldAccent else BurgundyPrimary,
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play voice note",
-                                        tint = MatteBlackBackground,
-                                        modifier = Modifier.padding(6.dp)
-                                    )
+                                if (audioUrl != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isFromMe) GoldAccent else BurgundyPrimary,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                val currentPlayer = activeVoicePlayer.value
+                                                if (isPlayingVoice && currentPlayer != null) {
+                                                    runCatching { currentPlayer.pause() }
+                                                    isPlayingVoice = false
+                                                } else if (currentPlayer != null) {
+                                                    runCatching {
+                                                        currentPlayer.start()
+                                                        isPlayingVoice = true
+                                                    }.onFailure {
+                                                        voicePlaybackError = true
+                                                        isPlayingVoice = false
+                                                    }
+                                                } else {
+                                                    voicePlaybackError = false
+                                                    val created = MediaPlayer()
+                                                    activeVoicePlayer.value = created
+                                                    runCatching {
+                                                        created.setDataSource(audioUrl)
+                                                        created.setOnPreparedListener { mp ->
+                                                            mp.start()
+                                                            isPlayingVoice = true
+                                                        }
+                                                        created.setOnCompletionListener {
+                                                            isPlayingVoice = false
+                                                        }
+                                                        created.setOnErrorListener { mp, _, _ ->
+                                                            isPlayingVoice = false
+                                                            voicePlaybackError = true
+                                                            runCatching { mp.release() }
+                                                            activeVoicePlayer.value = null
+                                                            true
+                                                        }
+                                                        created.prepareAsync()
+                                                    }.onFailure {
+                                                        voicePlaybackError = true
+                                                        isPlayingVoice = false
+                                                        runCatching { created.release() }
+                                                        activeVoicePlayer.value = null
+                                                    }
+                                                }
+                                            }
+                                            .testTag("voice_play_button_${message.messageId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlayingVoice) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
+                                            tint = MatteBlackBackground,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = palette.surfaceVariant,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Mic,
+                                            contentDescription = "Audio note unavailable",
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
-                                    // Waveform bars visual
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -2890,7 +2971,12 @@ fun ChatMessageBubble(
                                     }
                                     Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = message.content,
+                                        text = when {
+                                            voicePlaybackError -> "Could not play audio note"
+                                            audioUrl == null -> "Audio note unavailable"
+                                            isPlayingVoice -> "Playing audio note..."
+                                            else -> message.content.ifBlank { "Voice message" }
+                                        },
                                         color = if (bubbleIsDark) GoldLight else palette.textMuted,
                                         fontSize = 11.sp
                                     )
