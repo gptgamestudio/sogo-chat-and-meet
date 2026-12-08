@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.example.R
+import com.example.call.DeviceNetworkSnapshot
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
@@ -96,13 +97,30 @@ object AdMobConfig {
 
 class AdMobManager(
     context: Context,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val enableNetworkMonitoring: Boolean = true
 ) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val unitIds: AdUnitIds = AdMobConfig.resolveUnitIds(appContext)
     val bannerUnitId: String get() = unitIds.bannerId
+
+    private val networkMonitor = AllNetworkConnectionMonitor(
+        context = appContext,
+        scope = scope,
+        onNetworkStateChanged = { snapshot ->
+            if (!snapshot.isOnlineWithInternet) {
+                cancelPendingLoadRetries()
+            }
+        },
+        onValidatedInternetReady = { snapshot, isHandoff ->
+            onValidatedNetworkReady(snapshot, isHandoff)
+        }
+    )
+
+    val networkState: StateFlow<DeviceNetworkSnapshot> get() = networkMonitor.networkState
+    val networkReconnectEpoch: StateFlow<Long> get() = networkMonitor.reconnectEpoch
 
     private val sessionStartMs: Long = clockMs()
     private var lastInterstitialShownMs: Long = 0L
@@ -148,6 +166,61 @@ class AdMobManager(
 
     private val _adStatusMessage = MutableStateFlow<String?>(null)
     val adStatusMessage: StateFlow<String?> = _adStatusMessage.asStateFlow()
+
+    init {
+        if (enableNetworkMonitoring) {
+            networkMonitor.start()
+        }
+    }
+
+    fun startNetworkMonitoring() {
+        networkMonitor.start()
+    }
+
+    fun stopNetworkMonitoring() {
+        networkMonitor.stop()
+    }
+
+    fun refreshNetworkState() {
+        networkMonitor.refreshSnapshot()
+    }
+
+    internal fun applyNetworkSnapshotForTest(snapshot: DeviceNetworkSnapshot) {
+        networkMonitor.applySnapshot(snapshot)
+    }
+
+    private fun cancelPendingLoadRetries() {
+        primaryRetryJob?.cancel()
+        primaryRetryJob = null
+        secondaryRetryJob?.cancel()
+        secondaryRetryJob = null
+        rewardedRetryJob?.cancel()
+        rewardedRetryJob = null
+    }
+
+    private fun resetRetryStateForReconnect() {
+        primaryRetryCount = 0
+        secondaryRetryCount = 0
+        rewardedRetryCount = 0
+        cancelPendingLoadRetries()
+    }
+
+    private fun onValidatedNetworkReady(snapshot: DeviceNetworkSnapshot, isNetworkHandoff: Boolean) {
+        scope.launch {
+            Log.d(
+                TAG,
+                "Validated network ready for ads (${snapshot.transportType.label}, handoff=$isNetworkHandoff)"
+            )
+            resetRetryStateForReconnect()
+            if (!_canRequestAds.value) {
+                initializeIfConsented()
+            } else if (!isInitializeRequested) {
+                initialize()
+            } else if (_isSdkInitialized.value) {
+                preloadAll()
+            }
+        }
+    }
 
     fun initialize() {
         if (isInitializeRequested) return
@@ -210,7 +283,7 @@ class AdMobManager(
 
     fun preloadAll() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
             evictExpiredAdsIfNeeded()
             loadPrimaryInterstitial()
             loadSecondaryInterstitial()
@@ -219,10 +292,10 @@ class AdMobManager(
     }
 
     fun ensureAdsLoaded(activity: Activity? = null) {
+        networkMonitor.refreshSnapshot()
         scope.launch {
-            primaryRetryCount = 0
-            secondaryRetryCount = 0
-            rewardedRetryCount = 0
+            resetRetryStateForReconnect()
+            if (!networkMonitor.isOnlineWithInternet) return@launch
             if (!_canRequestAds.value) {
                 if (activity != null && AdMobConfig.canPresentInActivity(activity)) {
                     gatherConsentAndInitialize(activity)
@@ -273,7 +346,7 @@ class AdMobManager(
 
     fun loadPrimaryInterstitial() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
             if (primaryInterstitial != null && AdMobConfig.isCachedAdFresh(primaryLoadedAtMs, clockMs())) {
                 return@launch
             }
@@ -306,7 +379,7 @@ class AdMobManager(
                                 primaryLoadedAtMs = 0L
                                 updateInterstitialReadyFlag()
                                 Log.d(TAG, "Primary interstitial failed to load: code=${error.code}")
-                                if (primaryRetryCount < MAX_LOAD_RETRIES) {
+                                if (primaryRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
                                     primaryRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * primaryRetryCount
                                     primaryRetryJob?.cancel()
@@ -328,7 +401,7 @@ class AdMobManager(
 
     fun loadSecondaryInterstitial() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
             if (secondaryInterstitial != null && AdMobConfig.isCachedAdFresh(secondaryLoadedAtMs, clockMs())) {
                 return@launch
             }
@@ -361,7 +434,7 @@ class AdMobManager(
                                 secondaryLoadedAtMs = 0L
                                 updateInterstitialReadyFlag()
                                 Log.d(TAG, "Secondary interstitial failed to load: code=${error.code}")
-                                if (secondaryRetryCount < MAX_LOAD_RETRIES) {
+                                if (secondaryRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
                                     secondaryRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * secondaryRetryCount
                                     secondaryRetryJob?.cancel()
@@ -383,7 +456,7 @@ class AdMobManager(
 
     fun loadRewardedAd() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
             if (rewardedAd != null && AdMobConfig.isCachedAdFresh(rewardedLoadedAtMs, clockMs())) {
                 return@launch
             }
@@ -416,7 +489,7 @@ class AdMobManager(
                                 rewardedLoadedAtMs = 0L
                                 _isRewardedReady.value = false
                                 Log.d(TAG, "Rewarded ad failed to load: code=${error.code}")
-                                if (rewardedRetryCount < MAX_LOAD_RETRIES) {
+                                if (rewardedRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
                                     rewardedRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * rewardedRetryCount
                                     rewardedRetryJob?.cancel()
@@ -524,6 +597,12 @@ class AdMobManager(
     fun showRewardedAd(activity: Activity?, onRewardEarned: (Int) -> Unit = {}) {
         evictExpiredAdsIfNeeded()
         val ad = rewardedAd
+        if (ad == null && !networkMonitor.isOnlineWithInternet) {
+            _adStatusMessage.value =
+                "No internet connection (${networkMonitor.networkState.value.deviceStatusLabel}). " +
+                    "Connect to Wi-Fi or mobile data and try again."
+            return
+        }
         if (!AdMobConfig.canPresentInActivity(activity) || ad == null) {
             rewardedRetryCount = 0
             loadRewardedAd()

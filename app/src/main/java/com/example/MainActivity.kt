@@ -600,9 +600,23 @@ fun TwoDestinationNavigator(
         ?: remember { mutableStateOf(null) })
     val rewardCredits by (adMobManager?.rewardCredits?.collectAsState()
         ?: remember { mutableStateOf(0) })
+    val adNetworkSnapshot by (adMobManager?.networkState?.collectAsState()
+        ?: remember { mutableStateOf(com.example.call.DeviceNetworkSnapshot()) })
+    val adNetworkReconnectEpoch by (adMobManager?.networkReconnectEpoch?.collectAsState()
+        ?: remember { mutableStateOf(0L) })
     val appUpdateManager = remember(context) { AppUpdateManager(context) }
     val appUpdateState by appUpdateManager.state.collectAsState()
     val isAppUpdateBannerDismissed by appUpdateManager.isBannerDismissed.collectAsState()
+
+    LaunchedEffect(adNetworkReconnectEpoch, adNetworkSnapshot.isOnlineWithInternet, canRequestAds, isAdSdkInitialized) {
+        if (adNetworkReconnectEpoch > 0L && adNetworkSnapshot.isOnlineWithInternet) {
+            if (!canRequestAds && activity != null && com.example.ads.AdMobConfig.canPresentInActivity(activity)) {
+                adMobManager?.gatherConsentAndInitialize(activity)
+            } else {
+                adMobManager?.ensureAdsLoaded(activity)
+            }
+        }
+    }
 
     // Lifecycle-based Real-time Online Status + Ad preload on resume
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -613,6 +627,7 @@ fun TwoDestinationNavigator(
                     dashboardViewModel.setPresence(true)
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    adMobManager?.refreshNetworkState()
                     adMobManager?.ensureAdsLoaded(activity)
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -1031,6 +1046,8 @@ fun TwoDestinationNavigator(
                 isSdkReady = isAdSdkInitialized,
                 canRequestAds = canRequestAds,
                 isHidden = callUiState.phase != CallPhase.IDLE || showOwnerAdminDashboard,
+                isNetworkOnline = adNetworkSnapshot.isOnlineWithInternet,
+                networkReconnectToken = adNetworkReconnectEpoch,
                 defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 82.dp else 0.dp
             )
         }

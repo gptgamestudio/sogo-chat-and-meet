@@ -83,6 +83,8 @@ fun MovableBottomAdBanner(
     isSdkReady: Boolean = true,
     canRequestAds: Boolean = true,
     isHidden: Boolean = false,
+    isNetworkOnline: Boolean = true,
+    networkReconnectToken: Long = 0L,
     defaultBottomPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
     testBannerViewFactory: ((android.content.Context) -> View)? = null
@@ -106,12 +108,31 @@ fun MovableBottomAdBanner(
     var isLoadingAd by remember(bannerUnitId) { mutableStateOf(false) }
     var hasLoadFailed by remember(bannerUnitId) { mutableStateOf(false) }
     var lastPausedState by remember(bannerUnitId) { mutableStateOf<Boolean?>(null) }
+    var previousOnlineState by remember(bannerUnitId) { mutableStateOf(isNetworkOnline) }
+    var lastHandledReconnectToken by remember(bannerUnitId) { mutableStateOf(networkReconnectToken) }
 
-    LaunchedEffect(isSdkReady, canRequestAds, shouldHide, adViewRef, retryTrigger) {
+    LaunchedEffect(isNetworkOnline, networkReconnectToken) {
+        val recoveredOnline = !previousOnlineState && isNetworkOnline
+        val handoffOccurred = networkReconnectToken > lastHandledReconnectToken && isNetworkOnline
+        previousOnlineState = isNetworkOnline
+        if (networkReconnectToken > lastHandledReconnectToken) {
+            lastHandledReconnectToken = networkReconnectToken
+        }
+        if (recoveredOnline || handoffOccurred) {
+            bannerRetryCount = 0
+            hasLoadFailed = false
+            if (!hasLoadedOnce && !isLoadingAd) {
+                retryTrigger++
+            }
+        }
+    }
+
+    LaunchedEffect(isSdkReady, canRequestAds, shouldHide, isNetworkOnline, adViewRef, retryTrigger) {
         val adView = adViewRef
         if (isSdkReady &&
             canRequestAds &&
             !shouldHide &&
+            isNetworkOnline &&
             adView != null &&
             !isReleased &&
             !hasLoadedOnce &&
@@ -378,12 +399,12 @@ fun MovableBottomAdBanner(
                                                     if (!hasLoadedOnce) {
                                                         hasLoadFailed = true
                                                     }
-                                                    if (bannerRetryCount < MAX_BANNER_RETRIES) {
+                                                    if (bannerRetryCount < MAX_BANNER_RETRIES && isNetworkOnline) {
                                                         bannerRetryCount++
                                                         val delayMs = (15_000L * bannerRetryCount).coerceAtMost(60_000L)
                                                         bannerScope.launch {
                                                             delay(delayMs)
-                                                            if (!isReleased && adViewRef === this@apply && !hasLoadedOnce) {
+                                                            if (!isReleased && adViewRef === this@apply && !hasLoadedOnce && isNetworkOnline) {
                                                                 retryTrigger++
                                                             }
                                                         }
