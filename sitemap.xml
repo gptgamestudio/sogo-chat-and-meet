@@ -1,15 +1,38 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://gptgamestudio.github.io/sogo-chat-and-meet/</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-08</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/sogo-chat-and-meet/docs/images/sogo-hero-showcase.jpg</image:loc>
+      <image:title>SOGO CHAT AND MEET Android APK Showcase</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/sogo-chat-and-meet/docs/images/sogo-discovery-dashboard.jpg</image:loc>
+      <image:title>SOGO CHAT AND MEET Global Discovery</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/sogo-chat-and-meet/docs/images/sogo-private-chat.jpg</image:loc>
+      <image:title>SOGO CHAT AND MEET Private Chat</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/sogo-chat-and-meet/app/src/main/res/drawable/ic_sogo_launcher.png</image:loc>
+      <image:title>SOGO CHAT AND MEET App Icon</image:title>
+    </image:image>
   </url>
   <url>
     <loc>https://gptgamestudio.github.io/sogo-chat-and-meet/privacy-policy.html</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-08</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
   </url>
   <url>
     <loc>https://gptgamestudio.github.io/sogo-chat-and-meet/terms.html</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-08</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
   </url>
 </urlset>

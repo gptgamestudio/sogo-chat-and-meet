@@ -38,8 +38,16 @@ jobs:
         run: |
           mkdir -p _site/docs/images _site/app/src/main/res/drawable
           test -f googlef79dc5984bbc77fa.html
-          cp .nojekyll index.html privacy-policy.html terms.html app-ads.txt robots.txt sitemap.xml googlef79dc5984bbc77fa.html _site/
-          cmp -s googlef79dc5984bbc77fa.html _site/googlef79dc5984bbc77fa.html
+          test -f googlea3797afede2989e5.html
+          python3 -c 'import xml.etree.ElementTree as ET; ET.parse("sitemap.xml")'
+          cp .nojekyll index.html privacy-policy.html terms.html app-ads.txt robots.txt sitemap.xml _site/
+          for vf in google*.html; do
+            test -f "$vf"
+            cp "$vf" "_site/$vf"
+            cmp -s "$vf" "_site/$vf"
+          done
+          cmp -s sitemap.xml _site/sitemap.xml
+          cmp -s robots.txt _site/robots.txt
           cp -r docs/images/* _site/docs/images/
           cp app/src/main/res/drawable/ic_sogo_launcher.png _site/app/src/main/res/drawable/
 
@@ -126,6 +134,8 @@ jobs:
                   f"- **Version:** `{parsed.get('versionName', 'n/a')}` (code `{parsed.get('versionCode', 'n/a')}`)",
                   f"- **APK Pages Mirror:** `{'verified-and-hosted' if mirrored_apk else 'releases-only'}`",
                   f"- **Pages Portal:** {pages_base}/",
+                  f"- **Sitemap URL:** {pages_base}/sitemap.xml",
+                  f"- **Robots.txt:** {pages_base}/robots.txt",
                   f"- **Live Releases APK:** https://github.com/{repo}/releases/latest/download/SOGO-CHAT-AND-MEET.apk",
               ]
               if mirrored_apk:
