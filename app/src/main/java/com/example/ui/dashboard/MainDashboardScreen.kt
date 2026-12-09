@@ -74,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -186,7 +187,7 @@ fun MainDashboardScreen(
     var showAllMembersDirectory by remember { mutableStateOf(false) }
     var showBlockedUsersDialog by remember { mutableStateOf(false) }
     var showSafetyGuidelinesDialog by remember { mutableStateOf(false) }
-    var showPostCreationSheet by remember { mutableStateOf(false) }
+    var showPostCreationSheet by rememberSaveable { mutableStateOf(false) }
     var showConversationsInbox by remember { mutableStateOf(false) }
     var showNotificationsInbox by remember { mutableStateOf(false) }
     var showCreateStoryDialog by remember { mutableStateOf(false) }
@@ -439,7 +440,10 @@ fun MainDashboardScreen(
         PostCreationSheet(
             currentUserProfile = uiState.currentUserProfile,
             isPosting = uiState.isPostingActivity,
-            onDismiss = { showPostCreationSheet = false },
+            onDismiss = {
+                viewModel.clearError()
+                showPostCreationSheet = false
+            },
             onSubmitPost = { content, moodEmoji, activityType, imageUrl, onCleared ->
                 viewModel.createActivityPost(
                     content = content,
@@ -456,6 +460,8 @@ fun MainDashboardScreen(
             },
             communityGroups = uiState.communityGroups,
             initialGroupId = uiState.selectedGroupId,
+            postErrorMessage = uiState.errorMessage,
+            onClearPostError = { viewModel.clearError() },
             onSubmitPostWithGroup = { content, moodEmoji, activityType, imageUrl, groupId, groupName, onCleared ->
                 viewModel.createActivityPostInGroup(
                     content = content,
@@ -1519,7 +1525,10 @@ fun MainDashboardScreen(
                             uiState = uiState,
                             activeMode = discoverSubMode,
                             onSelectMode = { discoverSubMode = it },
-                            onOpenPostSheet = { showPostCreationSheet = true },
+                            onOpenPostSheet = {
+                                viewModel.clearError()
+                                showPostCreationSheet = true
+                            },
                             onSwipeLike = { viewModel.swipeLike(it, isSuperLike = false) },
                             onSwipeSuperLike = { viewModel.swipeLike(it, isSuperLike = true) },
                             onSwipePass = { viewModel.swipePass(it.userId) },

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,10 +47,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -77,6 +82,10 @@ import com.example.ui.profile.rememberProfilePhotoPickerController
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.LocalSogoPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -93,6 +102,8 @@ fun PostCreationSheet(
     ) -> Unit,
     communityGroups: List<CommunityGroup> = emptyList(),
     initialGroupId: String? = null,
+    postErrorMessage: String? = null,
+    onClearPostError: () -> Unit = {},
     onSubmitPostWithGroup: ((
         content: String,
         moodEmoji: String,
@@ -103,19 +114,68 @@ fun PostCreationSheet(
         onSuccess: () -> Unit
     ) -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val palette = LocalSogoPalette.current
     val accentHeader = if (palette.isDark) palette.goldSoft else palette.burgundy
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var content by remember { mutableStateOf(TextFieldValue("")) }
-    var selectedCategory by remember { mutableStateOf(SogoEmojiCatalog.activityMoods.first()) }
-    var selectedGroupId by remember(initialGroupId) { mutableStateOf(initialGroupId) }
+    var savedContentText by rememberSaveable { mutableStateOf("") }
+    var content by remember {
+        mutableStateOf(TextFieldValue(savedContentText, TextRange(savedContentText.length)))
+    }
+    var selectedCategoryTag by rememberSaveable {
+        mutableStateOf(SogoEmojiCatalog.activityMoods.first().second)
+    }
+    val selectedCategory = remember(selectedCategoryTag) {
+        SogoEmojiCatalog.activityMoods.firstOrNull { it.second == selectedCategoryTag }
+            ?: SogoEmojiCatalog.activityMoods.first()
+    }
+    var selectedGroupId by rememberSaveable(initialGroupId) { mutableStateOf(initialGroupId) }
+    var attachedPhotoDraftFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var attachedImageDataUri by remember { mutableStateOf<String?>(null) }
+    var previewDecodeError by remember { mutableStateOf<String?>(null) }
     var showAllEmojisDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(attachedPhotoDraftFilePath) {
+        val draftPath = attachedPhotoDraftFilePath
+        if (attachedImageDataUri == null && !draftPath.isNullOrBlank()) {
+            val restored = withContext(Dispatchers.IO) {
+                runCatching { File(draftPath).takeIf { it.exists() }?.readText() }.getOrNull()
+            }
+            if (!restored.isNullOrBlank()) {
+                attachedImageDataUri = restored
+            } else {
+                attachedPhotoDraftFilePath = null
+            }
+        }
+    }
+
+    val clearDraftFile: () -> Unit = {
+        attachedPhotoDraftFilePath?.let { oldPath ->
+            runCatching { File(oldPath).delete() }
+        }
+        attachedPhotoDraftFilePath = null
+    }
 
     val imagePicker = rememberProfilePhotoPickerController(
         cropAspect = PhotoCropAspect.ACTIVITY_POST
     ) { dataUri ->
+        previewDecodeError = null
+        onClearPostError()
         attachedImageDataUri = dataUri
+        coroutineScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.cacheDir, "profile_photos").apply {
+                        if (!exists()) mkdirs()
+                    }
+                    val draftFile = File(dir, "activity_post_draft.txt")
+                    draftFile.writeText(dataUri)
+                    draftFile.absolutePath
+                }.getOrNull()
+            }
+            attachedPhotoDraftFilePath = savedPath
+        }
     }
 
     if (imagePicker.showSourceChooser) {
@@ -134,13 +194,21 @@ fun PostCreationSheet(
             dismissOnSelect = false,
             onDismiss = { showAllEmojisDialog = false },
             onEmojiSelected = { emoji ->
-                content = SogoEmojiTextHelper.insertAtCursor(content, emoji, 500)
+                val updated = SogoEmojiTextHelper.insertAtCursor(content, emoji, 500)
+                content = updated
+                savedContentText = updated.text
+                onClearPostError()
             }
         )
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            clearDraftFile()
+            imagePicker.clearSessionSource()
+            onClearPostError()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = palette.surface,
         contentColor = palette.textPrimary
@@ -201,7 +269,12 @@ fun PostCreationSheet(
                     }
                 }
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        clearDraftFile()
+                        imagePicker.clearSessionSource()
+                        onClearPostError()
+                        onDismiss()
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -276,7 +349,7 @@ fun PostCreationSheet(
                         modifier = Modifier
                             .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { selectedCategory = category }
+                            .clickable { selectedCategoryTag = category.second }
                             .testTag("post_category_${category.second.lowercase().replace(" ", "_")}")
                     ) {
                         Row(
@@ -300,7 +373,12 @@ fun PostCreationSheet(
 
             OutlinedTextField(
                 value = content,
-                onValueChange = { content = SogoEmojiTextHelper.clampTextFieldValue(it, 500) },
+                onValueChange = { next ->
+                    val clamped = SogoEmojiTextHelper.clampTextFieldValue(next, 500)
+                    content = clamped
+                    savedContentText = clamped.text
+                    if (!postErrorMessage.isNullOrBlank()) onClearPostError()
+                },
                 label = { Text("What are you doing right now?", color = palette.textMuted) },
                 placeholder = {
                     Text(
@@ -358,7 +436,10 @@ fun PostCreationSheet(
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    content = SogoEmojiTextHelper.insertAtCursor(content, quick, 500)
+                                    val updated = SogoEmojiTextHelper.insertAtCursor(content, quick, 500)
+                                    content = updated
+                                    savedContentText = updated.text
+                                    if (!postErrorMessage.isNullOrBlank()) onClearPostError()
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -376,13 +457,51 @@ fun PostCreationSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (!imagePicker.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = imagePicker.errorMessage!!,
-                    color = AlertRed,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+            val visibleError = imagePicker.errorMessage ?: previewDecodeError ?: postErrorMessage
+            if (!visibleError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AlertRed.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .testTag("post_creation_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = "Error",
+                            tint = AlertRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = visibleError,
+                            color = AlertRed,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                imagePicker.clearError()
+                                previewDecodeError = null
+                                onClearPostError()
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss error",
+                                tint = AlertRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (!attachedImageDataUri.isNullOrBlank()) {
@@ -408,11 +527,15 @@ fun PostCreationSheet(
                         contentDescription = "Selected activity photo",
                         contentScale = ContentScale.Fit,
                         onSuccess = { state ->
+                            previewDecodeError = null
                             val d = state.result.drawable
                             if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
                                 previewAspect = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat())
                                     .coerceIn(0.65f, 2.2f)
                             }
+                        },
+                        onError = {
+                            previewDecodeError = "Attached photo preview failed to decode. Try choosing another photo."
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -482,6 +605,8 @@ fun PostCreationSheet(
                                 .clip(CircleShape)
                                 .clickable {
                                     attachedImageDataUri = null
+                                    previewDecodeError = null
+                                    clearDraftFile()
                                     imagePicker.clearSessionSource()
                                 }
                                 .testTag("post_creation_remove_photo")
@@ -539,30 +664,44 @@ fun PostCreationSheet(
 
                 Button(
                     onClick = {
+                        onClearPostError()
+                        val effectiveContent = content.text.trim().ifBlank {
+                            if (!attachedImageDataUri.isNullOrBlank()) {
+                                "${selectedCategory.first} ${selectedCategory.second}"
+                            } else {
+                                ""
+                            }
+                        }
                         val chosenGroup = communityGroups.firstOrNull { it.groupId == selectedGroupId }
                         if (onSubmitPostWithGroup != null) {
                             onSubmitPostWithGroup(
-                                content.text,
+                                effectiveContent,
                                 selectedCategory.first,
                                 selectedCategory.second,
                                 attachedImageDataUri,
                                 chosenGroup?.groupId,
                                 chosenGroup?.name
                             ) {
+                                clearDraftFile()
+                                imagePicker.clearSessionSource()
                                 onDismiss()
                             }
                         } else {
                             onSubmitPost(
-                                content.text,
+                                effectiveContent,
                                 selectedCategory.first,
                                 selectedCategory.second,
                                 attachedImageDataUri
                             ) {
+                                clearDraftFile()
+                                imagePicker.clearSessionSource()
                                 onDismiss()
                             }
                         }
                     },
-                    enabled = content.text.isNotBlank() && !isPosting && !imagePicker.isProcessing,
+                    enabled = (content.text.isNotBlank() || !attachedImageDataUri.isNullOrBlank()) &&
+                        !isPosting &&
+                        !imagePicker.isProcessing,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)

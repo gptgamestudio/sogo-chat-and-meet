@@ -1466,6 +1466,7 @@ class MainDashboardViewModel(
         groupName: String? = null,
         onSuccess: () -> Unit = {}
     ) {
+        if (_isPostingActivity.value) return
         val trimmed = content.trim()
         if (trimmed.isEmpty()) {
             _errorMessage.value = "Write a short activity update before posting."

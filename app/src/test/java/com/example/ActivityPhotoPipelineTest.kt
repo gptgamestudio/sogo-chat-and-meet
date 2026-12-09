@@ -6,6 +6,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.ExifInterface
+import android.net.Uri
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.ActivityComment
 import com.example.data.model.ActivityPost
@@ -18,9 +25,17 @@ import com.example.data.model.NotificationRecord
 import com.example.data.model.UserProfile
 import com.example.data.repository.SogoDataSource
 import com.example.ui.dashboard.MainDashboardViewModel
+import com.example.ui.dashboard.PostCreationSheet
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.example.ui.profile.MovablePhotoEditorDialog
 import com.example.ui.profile.PhotoCropAspect
 import com.example.ui.profile.PhotoCropMath
 import com.example.ui.profile.ProfilePhotoHelper
+import com.example.ui.theme.SogoChatTheme
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +55,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,6 +67,9 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
 class ActivityPhotoPipelineTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var app: Application
@@ -343,6 +362,132 @@ class ActivityPhotoPipelineTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun highEntropyNoisyPhoto_alwaysCompressesUnderFirestoreLimitAndLoadsFromUri() = runTest {
+        val noisyBmp = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(1600 * 1200)
+        var seed = 1337
+        for (i in pixels.indices) {
+            seed = seed * 1664525 + 1013904223
+            pixels[i] = Color.rgb((seed ushr 16) and 0xFF, (seed ushr 8) and 0xFF, seed and 0xFF)
+        }
+        noisyBmp.setPixels(pixels, 0, 1600, 0, 0, 1600, 1200)
+
+        val tempFile = File.createTempFile("noisy_uri_", ".jpg", app.cacheDir)
+        tempFile.outputStream().use { out ->
+            noisyBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        noisyBmp.recycle()
+
+        val uri = Uri.fromFile(tempFile)
+        val loaded = ProfilePhotoHelper.loadEditableBitmap(app, uri)
+        tempFile.delete()
+
+        assertNotNull(loaded)
+        assertFalse(loaded!!.isRecycled)
+        val encoded = ProfilePhotoHelper.encodeBitmapToCompactDataUri(
+            bitmap = loaded,
+            maxDimension = PhotoCropAspect.ACTIVITY_POST.outputMaxDimension
+        )
+        assertNotNull(encoded)
+        assertTrue(
+            "Expected noisy photo to stay <= ${ProfilePhotoHelper.MAX_FIRESTORE_PHOTO_URI_LENGTH}, was ${encoded!!.length}",
+            encoded.length <= ProfilePhotoHelper.MAX_FIRESTORE_PHOTO_URI_LENGTH
+        )
+    }
+
+    @Test
+    fun postCreationSheet_displaysInlineSubmissionErrorInsideSheet() {
+        val me = UserProfile(userId = "uid_me", displayName = "Benjie", username = "benjie1977", age = 28)
+        var clearedError = false
+
+        composeTestRule.setContent {
+            SogoChatTheme {
+                PostCreationSheet(
+                    currentUserProfile = me,
+                    isPosting = false,
+                    onDismiss = {},
+                    onSubmitPost = { _, _, _, _, _ -> },
+                    postErrorMessage = "Missing or insufficient permissions.",
+                    onClearPostError = { clearedError = true }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("post_creation_error_banner")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Missing or insufficient permissions.")
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("post_creation_add_photo_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("photo_source_gallery_option").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("photo_source_camera_option").assertIsDisplayed()
+        assertFalse(clearedError)
+    }
+
+    @Test
+    fun movablePhotoEditor_savesWithoutRecyclingSourceAndKeepsValidCompressedDataUri() {
+        val me = UserProfile(userId = "uid_me", displayName = "Benjie", username = "benjie1977", age = 28)
+        val sourceBmp = createDetailedBitmap(900, 1200)
+        var attachedUri: String? = null
+        var editorSaved = false
+
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            var showEditor by remember { mutableStateOf(true) }
+
+            SogoChatTheme {
+                if (showEditor) {
+                    MovablePhotoEditorDialog(
+                        sourceBitmap = sourceBmp,
+                        aspect = PhotoCropAspect.ACTIVITY_POST,
+                        onCancel = { showEditor = false },
+                        onSaveCropped = { cropped ->
+                            scope.launch {
+                                attachedUri = ProfilePhotoHelper.encodeBitmapToCompactDataUri(
+                                    bitmap = cropped,
+                                    maxDimension = PhotoCropAspect.ACTIVITY_POST.outputMaxDimension
+                                )
+                                editorSaved = true
+                                showEditor = false
+                            }
+                        }
+                    )
+                } else {
+                    PostCreationSheet(
+                        currentUserProfile = me,
+                        isPosting = false,
+                        onDismiss = {},
+                        onSubmitPost = { _, _, _, _, _ -> }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Regression check: preview LaunchedEffect for ACTIVITY_POST (full 900x1200 crop) must NOT recycle sourceBmp
+        assertFalse(sourceBmp.isRecycled)
+        composeTestRule.onNodeWithTag("movable_photo_editor_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("photo_editor_save_button")
+            .performScrollTo()
+            .performClick()
+
+        composeTestRule.waitUntil(timeoutMillis = 10_000) { editorSaved }
+        assertFalse(sourceBmp.isRecycled)
+        assertNotNull(attachedUri)
+        assertTrue(attachedUri!!.startsWith("data:image/jpeg;base64,"))
+        assertTrue(attachedUri!!.length <= ProfilePhotoHelper.MAX_FIRESTORE_PHOTO_URI_LENGTH)
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("post_creation_sheet").assertIsDisplayed()
+        if (!sourceBmp.isRecycled) sourceBmp.recycle()
+    }
+
     private open class MinimalActivityFakeDataSource(
         private val activityPostsFlow: MutableStateFlow<List<ActivityPost>>
     ) : SogoDataSource {
@@ -385,7 +530,7 @@ class ActivityPhotoPipelineTest {
             authorProfile: UserProfile?,
             content: String,
             moodEmoji: String,
-            activityType: String,
+            activityTag: String,
             imageUrl: String?
         ): String {
             val post = ActivityPost(
@@ -394,8 +539,8 @@ class ActivityPhotoPipelineTest {
                 userId = "uid_me",
                 authorId = "uid_me",
                 authorName = authorProfile?.displayName ?: "Sogo Tester",
-                activityType = activityType,
-                activityTag = activityType,
+                activityType = activityTag,
+                activityTag = activityTag,
                 moodEmoji = moodEmoji,
                 content = content,
                 imageUrl = imageUrl,

@@ -43,8 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +84,9 @@ import com.example.ui.theme.GoldLight
 import com.example.ui.theme.LocalSogoPalette
 import com.example.ui.theme.OutlineGold
 import com.example.ui.theme.TextWhite
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -109,6 +111,10 @@ fun MovablePhotoEditorDialog(
     var previewBitmap by remember(sourceBitmap, aspect) { mutableStateOf<Bitmap?>(null) }
     var isFinalizing by remember { mutableStateOf(false) }
 
+    if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) {
+        return
+    }
+
     val imageBitmap = remember(sourceBitmap) { sourceBitmap.asImageBitmap() }
     val effectiveAspectRatio = remember(sourceBitmap, aspect) {
         if (aspect.fitWholeByDefault) {
@@ -119,6 +125,7 @@ fun MovablePhotoEditorDialog(
     }
 
     LaunchedEffect(sourceBitmap, zoom, panX, panY, viewportWidthPx, viewportHeightPx, aspect) {
+        if (sourceBitmap.isRecycled) return@LaunchedEffect
         val w = viewportWidthPx
         val h = viewportHeightPx
         val z = zoom
@@ -142,20 +149,8 @@ fun MovablePhotoEditorDialog(
                 )
             }.getOrNull()
         }
-        val old = previewBitmap
-        previewBitmap = generated
-        if (old != null && old !== sourceBitmap && !old.isRecycled) {
-            old.recycle()
-        }
-    }
-
-    DisposableEffect(sourceBitmap, aspect) {
-        onDispose {
-            val currentPreview = previewBitmap
-            previewBitmap = null
-            if (currentPreview != null && currentPreview !== sourceBitmap && !currentPreview.isRecycled) {
-                currentPreview.recycle()
-            }
+        if (generated != null) {
+            previewBitmap = generated
         }
     }
 
@@ -245,9 +240,11 @@ fun MovablePhotoEditorDialog(
                     ) {
                         val viewW = with(density) { vpWidthDp.toPx() }.coerceAtLeast(1f)
                         val viewH = with(density) { vpHeightDp.toPx() }.coerceAtLeast(1f)
-                        if (viewportWidthPx != viewW || viewportHeightPx != viewH) {
-                            viewportWidthPx = viewW
-                            viewportHeightPx = viewH
+                        LaunchedEffect(viewW, viewH) {
+                            if (viewportWidthPx != viewW || viewportHeightPx != viewH) {
+                                viewportWidthPx = viewW
+                                viewportHeightPx = viewH
+                            }
                         }
 
                         val placement = PhotoCropMath.computePlacement(
@@ -595,20 +592,31 @@ fun MovablePhotoEditorDialog(
                             val px = panX
                             val py = panY
                             coroutineScope.launch {
-                                val finalBitmap = withContext(Dispatchers.Default) {
-                                    ProfilePhotoHelper.createCroppedBitmap(
-                                        source = sourceBitmap,
-                                        viewportWidth = w,
-                                        viewportHeight = h,
-                                        zoom = z,
-                                        panX = px,
-                                        panY = py,
-                                        maxOutputDimension = aspect.outputMaxDimension,
-                                        fitWholeByDefault = aspect.fitWholeByDefault
-                                    )
+                                try {
+                                    val finalBitmap = withContext(Dispatchers.Default) {
+                                        runCatching {
+                                            ProfilePhotoHelper.createCroppedBitmap(
+                                                source = sourceBitmap,
+                                                viewportWidth = w,
+                                                viewportHeight = h,
+                                                zoom = z,
+                                                panX = px,
+                                                panY = py,
+                                                maxOutputDimension = aspect.outputMaxDimension,
+                                                fitWholeByDefault = aspect.fitWholeByDefault
+                                            )
+                                        }.getOrNull()
+                                    }
+                                    if (finalBitmap != null && !finalBitmap.isRecycled) {
+                                        onSaveCropped(finalBitmap)
+                                    } else if (!sourceBitmap.isRecycled) {
+                                        onSaveCropped(sourceBitmap)
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } finally {
+                                    isFinalizing = false
                                 }
-                                isFinalizing = false
-                                onSaveCropped(finalBitmap)
                             }
                         },
                         enabled = !isFinalizing && !isSavingExternal,

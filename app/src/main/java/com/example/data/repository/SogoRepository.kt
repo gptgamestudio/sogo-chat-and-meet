@@ -2643,7 +2643,7 @@ class SogoRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        authorProfile?.username?.trim()?.takeIf { it.isNotBlank() }?.take(32)?.let {
+        authorProfile?.username?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 32) }?.let {
             payload["authorUsername"] = it
         }
         authorProfile?.photoUrl?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
@@ -2655,8 +2655,12 @@ class SogoRepository(
         authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let { SogoEmojiTextHelper.safeTruncate(it, 60) }?.let {
             payload["authorCountry"] = it
         }
-        imageUrl?.trim()?.takeIf { it.isNotBlank() && it.length <= 65000 }?.let {
-            payload["imageUrl"] = it
+        val normalizedImageUrl = imageUrl?.trim()?.takeIf { it.isNotBlank() }
+        if (normalizedImageUrl != null) {
+            require(normalizedImageUrl.length <= 65000) {
+                "Attached photo exceeds upload size limit. Please choose or crop a smaller photo."
+            }
+            payload["imageUrl"] = normalizedImageUrl
         }
         groupId?.trim()?.takeIf { it.isNotBlank() }?.take(128)?.let { gid ->
             payload["groupId"] = gid
