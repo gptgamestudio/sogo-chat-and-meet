@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -38,6 +39,13 @@ data class RingtonePlaybackStatus(
 
 interface RingtoneAudioBackend {
     fun startAudio(uri: Uri, volume: Float, looping: Boolean, onCompletion: () -> Unit): Boolean
+    fun startAudio(
+        uri: Uri,
+        volume: Float,
+        looping: Boolean,
+        isPreview: Boolean,
+        onCompletion: () -> Unit
+    ): Boolean = startAudio(uri, volume, looping, onCompletion)
     fun stopAudio()
     fun startVibration()
     fun stopVibration()
@@ -46,7 +54,8 @@ interface RingtoneAudioBackend {
 class CallRingtonePlayer internal constructor(
     context: Context,
     private val audioBackend: RingtoneAudioBackend = AndroidRingtoneAudioBackend(context.applicationContext),
-    initialCachedConfig: CallRingtoneConfig? = null
+    initialCachedConfig: CallRingtoneConfig? = null,
+    private val loadConfig: (suspend () -> CallRingtoneConfig)? = null
 ) {
     private val appContext = context.applicationContext
     private val prefsStore = AppPreferencesStore(appContext)
@@ -102,8 +111,17 @@ class CallRingtonePlayer internal constructor(
         if (cleanCallId.isBlank()) return
 
         synchronized(lock) {
-            if (activeCallIdInternal == cleanCallId && _playbackState.value.isRinging) {
-                // Ignore duplicate start for the exact same active call
+            if (configOverride == null &&
+                activeCallIdInternal == cleanCallId &&
+                (_playbackState.value.isRinging || activeLoadJob?.isActive == true)
+            ) {
+                // Ignore duplicate start for the exact same active or pending call
+                return
+            }
+            if (configOverride != null &&
+                activeCallIdInternal == cleanCallId &&
+                _playbackState.value.isRinging
+            ) {
                 return
             }
             // Cancel any preview or previous call ringtone before starting a new call
@@ -117,16 +135,19 @@ class CallRingtonePlayer internal constructor(
         } else {
             val job = playerScope.launch {
                 val loadedConfig = runCatching {
-                    prefsStore.getCallRingtoneConfigSnapshot()
+                    loadConfig?.invoke() ?: prefsStore.getCallRingtoneConfigSnapshot()
                 }.getOrDefault(CallRingtoneConfig())
                 cachedConfig = loadedConfig
                 synchronized(lock) {
+                    activeLoadJob = null
                     if (activeCallIdInternal != cleanCallId) return@launch
                 }
                 beginIncomingPlayback(cleanCallId, callType, loadedConfig)
             }
             synchronized(lock) {
-                activeLoadJob = job
+                if (activeCallIdInternal == cleanCallId && !job.isCompleted) {
+                    activeLoadJob = job
+                }
             }
         }
     }
@@ -198,7 +219,7 @@ class CallRingtonePlayer internal constructor(
                 return false
             }
             stopAllLocked()
-            if (!requestRingtoneAudioFocus()) {
+            if (!requestPreviewAudioFocus()) {
                 return false
             }
             val safeVolume = volume.coerceIn(0f, 1f)
@@ -208,6 +229,7 @@ class CallRingtonePlayer internal constructor(
                 customAudioUri = customAudioUri,
                 volume = safeVolume,
                 looping = false,
+                isPreview = true,
                 onCompletion = {
                     mainHandler.post {
                         stopAll()
@@ -224,6 +246,7 @@ class CallRingtonePlayer internal constructor(
                     customAudioUri = null,
                     volume = safeVolume,
                     looping = false,
+                    isPreview = true,
                     onCompletion = {
                         mainHandler.post {
                             stopAll()
@@ -296,11 +319,12 @@ class CallRingtonePlayer internal constructor(
         customAudioUri: String?,
         volume: Float,
         looping: Boolean,
+        isPreview: Boolean = false,
         onCompletion: () -> Unit
     ): Boolean {
         val uri = resolvePresetUri(preset, customAudioUri) ?: return false
         return runCatching {
-            audioBackend.startAudio(uri, volume, looping, onCompletion)
+            audioBackend.startAudio(uri, volume, looping, isPreview, onCompletion)
         }.getOrDefault(false)
     }
 
@@ -381,11 +405,29 @@ class CallRingtonePlayer internal constructor(
         }
     }
 
-    private fun requestRingtoneAudioFocus(): Boolean {
+    private fun requestRingtoneAudioFocus(): Boolean =
+        requestAudioFocusInternal(
+            usage = AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+            legacyStreamType = AudioManager.STREAM_RING
+        )
+
+    private fun requestPreviewAudioFocus(): Boolean =
+        requestAudioFocusInternal(
+            usage = AudioAttributes.USAGE_MEDIA,
+            contentType = AudioAttributes.CONTENT_TYPE_MUSIC,
+            legacyStreamType = AudioManager.STREAM_MUSIC
+        )
+
+    private fun requestAudioFocusInternal(
+        usage: Int,
+        contentType: Int,
+        legacyStreamType: Int
+    ): Boolean {
         val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return true
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(usage)
+            .setContentType(contentType)
             .build()
 
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -400,7 +442,7 @@ class CallRingtonePlayer internal constructor(
             @Suppress("DEPRECATION")
             audioManager.requestAudioFocus(
                 focusChangeListener,
-                AudioManager.STREAM_RING,
+                legacyStreamType,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
             )
         }
@@ -463,18 +505,32 @@ private class AndroidRingtoneAudioBackend(
         volume: Float,
         looping: Boolean,
         onCompletion: () -> Unit
+    ): Boolean = startAudio(uri, volume, looping, isPreview = false, onCompletion = onCompletion)
+
+    override fun startAudio(
+        uri: Uri,
+        volume: Float,
+        looping: Boolean,
+        isPreview: Boolean,
+        onCompletion: () -> Unit
     ): Boolean {
         stopAudio()
         val player = MediaPlayer()
+        val safeVol = volume.coerceIn(0f, 1f)
         return try {
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(
+                    if (isPreview) AudioAttributes.USAGE_MEDIA
+                    else AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                )
+                .setContentType(
+                    if (isPreview) AudioAttributes.CONTENT_TYPE_MUSIC
+                    else AudioAttributes.CONTENT_TYPE_SONIFICATION
+                )
                 .build()
             player.setAudioAttributes(attrs)
             player.setDataSource(appContext, uri)
             player.isLooping = looping
-            player.setVolume(volume.coerceIn(0f, 1f), volume.coerceIn(0f, 1f))
             player.setOnErrorListener { mp, _, _ ->
                 runCatching { mp.release() }
                 if (mediaPlayer === mp) mediaPlayer = null
@@ -488,6 +544,7 @@ private class AndroidRingtoneAudioBackend(
                 }
             }
             player.prepare()
+            player.setVolume(safeVol, safeVol)
             player.start()
             mediaPlayer = player
             true
@@ -523,7 +580,13 @@ private class AndroidRingtoneAudioBackend(
         if (!vib.hasVibrator()) return
         vibrator = vib
         val pattern = longArrayOf(0L, 650L, 850L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val effect = VibrationEffect.createWaveform(pattern, 0)
+            val vibAttrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_RINGTONE)
+                .build()
+            vib.vibrate(effect, vibAttrs)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val effect = VibrationEffect.createWaveform(pattern, 0)
             vib.vibrate(effect)
         } else {

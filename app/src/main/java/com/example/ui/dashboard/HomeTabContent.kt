@@ -75,7 +75,9 @@ import com.example.data.model.FriendStatus
 import com.example.data.model.StoryRecord
 import com.example.data.model.UserProfile
 import com.example.ui.common.MemberPresenceFormatter
+import com.example.ui.common.PresenceDot
 import com.example.ui.localization.LocalSogoStrings
+import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyDark
 import com.example.ui.theme.BurgundyLight
 import com.example.ui.theme.BurgundyPrimary
@@ -342,16 +344,24 @@ fun HomeTabContent(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val hasOnlineMembers = uiState.actualOnlineCount > 0
+                    val onlineChipAccent = if (hasOnlineMembers) OnlineGreen else AlertRed
                     FilterChip(
                         selected = uiState.filter.onlineOnly,
                         onClick = onToggleOnlineOnly,
-                        label = { Text("🟢 Online Now (${uiState.actualOnlineCount})", fontSize = 11.sp) },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PresenceDot(isOnline = hasOnlineMembers, dotSize = 8.dp, showOnlineHalo = false)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Online Now (${uiState.actualOnlineCount})", fontSize = 11.sp)
+                            }
+                        },
                         modifier = Modifier.testTag("online_only_chip"),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = OnlineGreen.copy(alpha = 0.2f),
-                            selectedLabelColor = OnlineGreen,
+                            selectedContainerColor = onlineChipAccent.copy(alpha = 0.2f),
+                            selectedLabelColor = onlineChipAccent,
                             containerColor = palette.surfaceVariant,
-                            labelColor = palette.textMuted
+                            labelColor = onlineChipAccent
                         )
                     )
                     FilterChip(
@@ -843,6 +853,13 @@ private fun HeroProfileHeaderCard(
     val username = profile?.username?.takeIf { it.isNotBlank() }
     val bio = profile?.aboutMe?.takeIf { it.isNotBlank() } ?: "Say hi and share your everyday vibe on SOGO!"
     val statusText = profile?.activityStatus?.takeIf { it.isNotBlank() } ?: "Set status"
+    val isSelfOnline = profile?.isOnline == true && !profile.hideOnlineStatus
+    val selfStatusColor = if (isSelfOnline) OnlineGreen else AlertRed
+    val selfStatusLabel = when {
+        profile?.hideOnlineStatus == true -> "● Hidden"
+        isSelfOnline -> "● Online"
+        else -> "● Offline"
+    }
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -898,7 +915,7 @@ private fun HeroProfileHeaderCard(
                         modifier = Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(OnlineGreen)
+                            .background(selfStatusColor)
                             .border(2.dp, MatteBlackCard, CircleShape)
                             .align(Alignment.BottomEnd)
                     )
@@ -955,12 +972,12 @@ private fun HeroProfileHeaderCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = OnlineGreen.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, OnlineGreen.copy(alpha = 0.55f))
+                    color = selfStatusColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, selfStatusColor.copy(alpha = 0.55f))
                 ) {
                     Text(
-                        text = "● Online",
-                        color = OnlineGreen,
+                        text = selfStatusLabel,
+                        color = selfStatusColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -1051,7 +1068,7 @@ private fun HeroProfileHeaderCard(
                 StatCounterBox(
                     value = onlineNowCount.toString(),
                     label = "Online Now",
-                    accentColor = OnlineGreen,
+                    accentColor = if (onlineNowCount > 0) OnlineGreen else AlertRed,
                     onClick = onOpenOnline,
                     testTag = "stat_online",
                     modifier = Modifier.weight(1f)

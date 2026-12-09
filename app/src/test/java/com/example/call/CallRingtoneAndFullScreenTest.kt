@@ -26,6 +26,7 @@ import com.example.data.preferences.AppPreferencesStore
 import com.example.data.repository.SogoDataSource
 import com.example.ui.theme.SogoChatTheme
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -89,11 +90,20 @@ class CallRingtoneAndFullScreenTest {
         var isAudioPlaying = false
         var isVibrating = false
         var lastVolume = 0f
+        var lastIsPreview = false
 
         override fun startAudio(
             uri: Uri,
             volume: Float,
             looping: Boolean,
+            onCompletion: () -> Unit
+        ): Boolean = startAudio(uri, volume, looping, isPreview = false, onCompletion = onCompletion)
+
+        override fun startAudio(
+            uri: Uri,
+            volume: Float,
+            looping: Boolean,
+            isPreview: Boolean,
             onCompletion: () -> Unit
         ): Boolean {
             if (failOnCustomUri && uri.scheme == "content") {
@@ -102,6 +112,7 @@ class CallRingtoneAndFullScreenTest {
             audioStartCount++
             isAudioPlaying = true
             lastVolume = volume
+            lastIsPreview = isPreview
             startedUris += uri
             return true
         }
@@ -597,5 +608,53 @@ class CallRingtoneAndFullScreenTest {
         composeRule.onNodeWithTag("ringtone_preset_sogo_gentle_breeze").performScrollTo().performClick()
         composeRule.onNodeWithTag("ringtone_save_button").performClick()
         assertEquals(CallRingtonePreset.SOGO_GENTLE_BREEZE, savedConfig?.defaultPreset)
+    }
+
+    @Test
+    fun coldStartDuplicateIncomingRingtone_doesNotCancelPendingConfigLoadAndPreviewUsesMediaStream() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val backend = FakeRingtoneBackend()
+        val pendingConfig = CompletableDeferred<CallRingtoneConfig>()
+        var loaderCalls = 0
+        val player = CallRingtonePlayer(
+            context = app,
+            audioBackend = backend,
+            initialCachedConfig = null,
+            loadConfig = {
+                loaderCalls++
+                pendingConfig.await()
+            }
+        )
+
+        // Rapid duplicate calls while DataStore config load is still pending (cachedConfig == null)
+        player.startIncomingCallRingtone("call_cold_1", "AUDIO")
+        runCurrent()
+        player.startIncomingCallRingtone("call_cold_1", "AUDIO")
+        runCurrent()
+        assertEquals(1, loaderCalls)
+        assertEquals(0, backend.audioStartCount)
+
+        pendingConfig.complete(CallRingtoneConfig())
+        runCurrent()
+
+        assertEquals(1, loaderCalls)
+        assertEquals(1, backend.audioStartCount)
+        assertFalse(backend.lastIsPreview)
+        assertTrue(player.playbackState.value.isRinging)
+        player.stopAll()
+
+        // Settings preview should route via media mode even if ringer mode is silent
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.ringerMode = AudioManager.RINGER_MODE_SILENT
+        val previewStarted = player.startPreview(
+            preset = CallRingtonePreset.SOGO_DEFAULT,
+            volume = 0.8f
+        )
+        assertTrue(previewStarted)
+        assertTrue(backend.lastIsPreview)
+        assertTrue(player.playbackState.value.isPreviewing)
+        player.stopAll()
+        assertFalse(player.playbackState.value.isPreviewing)
     }
 }

@@ -173,6 +173,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextWhite
 import java.text.SimpleDateFormat
 import java.util.Locale
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -716,7 +717,7 @@ fun ProfileAndChatScreen(
                                 modifier = Modifier
                                     .size(11.dp)
                                     .clip(CircleShape)
-                                    .background(if (partnerIsOnline) OnlineGreen else TextDim)
+                                    .background(if (partnerIsOnline) OnlineGreen else AlertRed)
                                     .border(1.5.dp, MatteBlackSurface, CircleShape)
                                     .align(Alignment.BottomEnd)
                             )
@@ -1895,7 +1896,7 @@ fun MemberProfileDetailsView(
                             color = palette.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (!partner.hideOnlineStatus && partnerIsOnline) OnlineGreen else palette.outline
+                                if (!partner.hideOnlineStatus && partnerIsOnline) OnlineGreen else AlertRed
                             )
                         ) {
                             MemberPresenceStatusRow(
@@ -1947,15 +1948,13 @@ fun MemberProfileDetailsView(
                             }
                         }
 
-                        if (!partner.hideOnlineStatus && partnerIsOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(OnlineGreen)
-                                    .border(3.dp, palette.card, CircleShape)
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(if (!partner.hideOnlineStatus && partnerIsOnline) OnlineGreen else AlertRed)
+                                .border(3.dp, palette.card, CircleShape)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -2906,13 +2905,20 @@ fun ChatMessageBubble(
                                                     val created = MediaPlayer()
                                                     activeVoicePlayer.value = created
                                                     runCatching {
+                                                        created.setAudioAttributes(
+                                                            AudioAttributes.Builder()
+                                                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                                                .build()
+                                                        )
                                                         created.setDataSource(audioUrl)
                                                         created.setOnPreparedListener { mp ->
                                                             mp.start()
                                                             isPlayingVoice = true
                                                         }
-                                                        created.setOnCompletionListener {
+                                                        created.setOnCompletionListener { mp ->
                                                             isPlayingVoice = false
+                                                            runCatching { mp.seekTo(0) }
                                                         }
                                                         created.setOnErrorListener { mp, _, _ ->
                                                             isPlayingVoice = false

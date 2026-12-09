@@ -1517,4 +1517,55 @@ class RegressionRepairsTest {
         assertTrue(sanitized.containsKey("createdAt"))
         assertTrue(sanitized.containsKey("updatedAt"))
     }
+
+    @Test
+    fun memberOnlineCounter_matchesEffectivelyOnlineMembersAndTransitionsZeroToActive() = runTest {
+        val fake = FakeSogoDataSource(currentUid = "uid_me")
+        val nowMs = System.currentTimeMillis()
+        val offlineMember = UserProfile(
+            userId = "uid_off",
+            displayName = "Offline",
+            age = 24,
+            isOnline = false,
+            lastActive = Timestamp(Date(nowMs - 60_000L))
+        )
+        val hiddenOnlineMember = UserProfile(
+            userId = "uid_hidden",
+            displayName = "Hidden",
+            age = 25,
+            isOnline = true,
+            hideOnlineStatus = true,
+            lastActive = Timestamp(Date(nowMs - 30_000L))
+        )
+        val staleOnlineMember = UserProfile(
+            userId = "uid_stale",
+            displayName = "Stale",
+            age = 26,
+            isOnline = true,
+            lastActive = Timestamp(Date(nowMs - 30 * 60_000L))
+        )
+        val activeOnlineMember = UserProfile(
+            userId = "uid_active",
+            displayName = "Active",
+            age = 27,
+            isOnline = true,
+            lastActive = Timestamp(Date(nowMs - 20_000L))
+        )
+
+        fake.membersFlow.value = listOf(offlineMember, hiddenOnlineMember, staleOnlineMember)
+        val vm = MainDashboardViewModel(app, fake)
+        val collectJob = backgroundScope.launch { vm.uiState.collect() }
+        advanceUntilIdle()
+
+        assertEquals(0, vm.uiState.value.actualOnlineCount)
+        assertTrue(vm.uiState.value.onlineMembers.isEmpty())
+
+        fake.membersFlow.value = listOf(offlineMember, hiddenOnlineMember, staleOnlineMember, activeOnlineMember)
+        advanceUntilIdle()
+
+        assertEquals(1, vm.uiState.value.actualOnlineCount)
+        assertEquals(listOf("uid_active"), vm.uiState.value.onlineMembers.map { it.userId })
+
+        collectJob.cancel()
+    }
 }

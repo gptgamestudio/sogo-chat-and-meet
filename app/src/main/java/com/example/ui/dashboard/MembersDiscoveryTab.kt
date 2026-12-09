@@ -78,6 +78,7 @@ import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.localization.SOGO_COMMON_COUNTRIES
 import com.example.ui.localization.SOGO_SUPPORTED_LANGUAGES
+import com.example.ui.theme.AlertRed
 import com.example.ui.theme.BurgundyLight
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.LocalSogoPalette
@@ -450,7 +451,7 @@ private fun ProMemberDiscoveryCard(
                             modifier = Modifier
                                 .size(14.dp)
                                 .clip(CircleShape)
-                                .background(if (isOnline) OnlineGreen else palette.textDim)
+                                .background(if (isOnline) OnlineGreen else AlertRed)
                                 .border(2.dp, palette.card, CircleShape)
                                 .align(Alignment.BottomEnd)
                         )

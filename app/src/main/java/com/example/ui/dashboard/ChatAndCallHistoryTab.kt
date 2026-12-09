@@ -285,7 +285,7 @@ fun ChatAndCallHistoryTab(
                                                 modifier = Modifier
                                                     .size(12.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (isOnline) OnlineGreen else palette.textDim)
+                                                    .background(if (isOnline) OnlineGreen else AlertRed)
                                                     .border(2.dp, palette.card, CircleShape)
                                                     .align(Alignment.BottomEnd)
                                             )

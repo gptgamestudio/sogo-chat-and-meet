@@ -20,10 +20,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.UserProfile
-import com.example.ui.theme.OfflineGray
+import com.example.ui.theme.AlertRed
 import com.example.ui.theme.OnlineGreen
-import com.example.ui.theme.TextDim
-import com.example.ui.theme.TextMuted
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -201,8 +199,8 @@ fun PresenceDot(
             modifier = modifier
                 .size(dotSize)
                 .clip(CircleShape)
-                .background(if (isOnline) OnlineGreen else OfflineGray.copy(alpha = 0.75f))
-                .border(0.5.dp, if (isOnline) OnlineGreen else TextDim, CircleShape)
+                .background(if (isOnline) OnlineGreen else AlertRed)
+                .border(0.5.dp, if (isOnline) OnlineGreen else AlertRed, CircleShape)
         )
     }
 }
@@ -228,7 +226,7 @@ fun MemberPresenceStatusRow(
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = MemberPresenceFormatter.formatMemberPresenceLabel(member),
-            color = if (online) OnlineGreen else TextMuted,
+            color = if (online) OnlineGreen else AlertRed,
             fontSize = fontSize,
             fontWeight = if (online) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,

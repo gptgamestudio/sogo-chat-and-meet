@@ -108,6 +108,7 @@ import com.example.ui.auth.requestGoogleIdToken
 import com.example.ui.auth.signOut
 import com.example.call.CallRingtoneConfig
 import com.example.ui.common.AllEmojisPickerDialog
+import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.MemberPresenceStatusRow
 import com.example.ui.common.PresenceDot
 import com.example.ui.common.SogoEmojiTextHelper
@@ -843,6 +844,8 @@ fun MainDashboardScreen(
 
                         // Live Online Members Counter — Tap to open All Online & Offline Members Directory
                         val onlineCount = uiState.actualOnlineCount
+                        val isAnyMemberOnline = onlineCount > 0
+                        val onlineCounterColor = if (isAnyMemberOnline) OnlineGreen else AlertRed
                         val onlineLabel = if (onlineCount == 1) {
                             "1 Member Online • Browse All ▾"
                         } else {
@@ -860,12 +863,12 @@ fun MainDashboardScreen(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(OnlineGreen)
+                                    .background(onlineCounterColor)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = onlineLabel,
-                                color = OnlineGreen,
+                                color = onlineCounterColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1771,18 +1774,25 @@ fun AllMembersDirectoryDialog(
         var searchQuery by remember { mutableStateOf("") }
         var statusTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Online, 2 = Offline
 
-        val sortedMembers = remember(members) {
-            members.sortedWith(compareByDescending<UserProfile> { it.isOnline }.thenBy { it.displayName.lowercase() })
+        val nowMs = remember(members) { System.currentTimeMillis() }
+        val sortedMembers = remember(members, nowMs) {
+            members.sortedWith(
+                compareByDescending<UserProfile> { MemberPresenceFormatter.isEffectivelyOnline(it, nowMs) }
+                    .thenBy { it.displayName.lowercase() }
+            )
         }
-        val onlineCount = remember(sortedMembers) { sortedMembers.count { it.isOnline } }
-        val offlineCount = remember(sortedMembers) { sortedMembers.count { !it.isOnline } }
+        val onlineCount = remember(sortedMembers, nowMs) {
+            sortedMembers.count { MemberPresenceFormatter.isEffectivelyOnline(it, nowMs) }
+        }
+        val offlineCount = sortedMembers.size - onlineCount
 
-        val visibleMembers = remember(sortedMembers, searchQuery, statusTab) {
+        val visibleMembers = remember(sortedMembers, searchQuery, statusTab, nowMs) {
             val q = searchQuery.trim().lowercase()
             sortedMembers.filter { m ->
+                val isMemberOnline = MemberPresenceFormatter.isEffectivelyOnline(m, nowMs)
                 val matchesTab = when (statusTab) {
-                    1 -> m.isOnline
-                    2 -> !m.isOnline
+                    1 -> isMemberOnline
+                    2 -> !isMemberOnline
                     else -> true
                 }
                 val matchesQuery = q.isEmpty() ||
@@ -1818,7 +1828,7 @@ fun AllMembersDirectoryDialog(
                             )
                             Text(
                                 text = "$onlineCount Online • $offlineCount Offline",
-                                color = OnlineGreen,
+                                color = if (onlineCount > 0) OnlineGreen else AlertRed,
                                 fontSize = 11.sp
                             )
                         }
@@ -1943,6 +1953,7 @@ fun AllMembersDirectoryDialog(
                         }
                     } else {
                         items(items = visibleMembers, key = { "dir_${it.userId}" }) { member ->
+                            val isMemberOnline = MemberPresenceFormatter.isEffectivelyOnline(member, nowMs)
                             val friendStatus = friendStatusByUserId[member.userId] ?: FriendStatus.NONE
                             val (friendLabel, friendIcon, friendBg) = when (friendStatus) {
                                 FriendStatus.NONE -> Triple("Add Friend", Icons.Default.PersonAdd, BurgundyPrimary)
@@ -1962,7 +1973,7 @@ fun AllMembersDirectoryDialog(
                                 color = MatteBlackCard,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (member.isOnline) OnlineGreen.copy(alpha = 0.45f) else OutlineSubtle
+                                    if (isMemberOnline) OnlineGreen.copy(alpha = 0.45f) else OutlineSubtle
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1988,7 +1999,7 @@ fun AllMembersDirectoryDialog(
                                                     .clip(CircleShape)
                                                     .border(
                                                         2.dp,
-                                                        if (member.isOnline) OnlineGreen else OutlineSubtle,
+                                                        if (isMemberOnline) OnlineGreen else OutlineSubtle,
                                                         CircleShape
                                                     )
                                             )
@@ -2000,7 +2011,7 @@ fun AllMembersDirectoryDialog(
                                                     .background(BurgundyPrimary)
                                                     .border(
                                                         2.dp,
-                                                        if (member.isOnline) OnlineGreen else OutlineSubtle,
+                                                        if (isMemberOnline) OnlineGreen else OutlineSubtle,
                                                         CircleShape
                                                     ),
                                                 contentAlignment = Alignment.Center
@@ -2017,7 +2028,7 @@ fun AllMembersDirectoryDialog(
                                             modifier = Modifier
                                                 .size(12.dp)
                                                 .clip(CircleShape)
-                                                .background(if (member.isOnline) OnlineGreen else TextDim)
+                                                .background(if (isMemberOnline) OnlineGreen else AlertRed)
                                                 .border(2.dp, MatteBlackCard, CircleShape)
                                                 .align(Alignment.BottomEnd)
                                         )
