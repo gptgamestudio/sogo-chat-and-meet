@@ -151,6 +151,34 @@ jobs:
           gradle-version: '9.3.1'
           cache-provider: 'basic'
 
+      - name: Cache Robolectric Android SDK Artifacts
+        id: robolectric-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-sdk-33-35-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-sdk-33-35-
+
+      - name: Warm Robolectric SDK Cache on Cache Miss
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        run: |
+          for attempt in 1 2 3; do
+            echo "Robolectric SDK warmup attempt ${attempt}/3..."
+            if gradle :app:testDebugUnitTest \
+              --tests "com.example.update.AppUpdateManagerTest.stringsXml_containsValidGitHubReleaseUpdateUrls" \
+              --tests "com.example.call.CallRingtoneAndFullScreenTest.scenario4_api33AndLower_attachesFullScreenIntentAutomatically" \
+              -PmaxTestForks=1 --no-daemon --console=plain; then
+              echo "Robolectric SDK artifacts cached successfully."
+              exit 0
+            fi
+            echo "Transient Robolectric SDK download failure on attempt ${attempt}; cleaning partial files and retrying in 15s..."
+            find ~/.m2/repository/org/robolectric -type f -name '*.tmp' -delete 2>/dev/null || true
+            sleep 15
+          done
+          echo "ERROR: Unable to download Robolectric Android SDK artifacts after 3 attempts." >&2
+          exit 1
+
       - name: Run Full Non-Emulator Android Unit Tests & Assemble Debug APK
         run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true :app:assembleDebug --no-daemon --console=plain
 

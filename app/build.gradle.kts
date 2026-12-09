@@ -77,6 +77,7 @@ tasks.withType<Test> {
   maxHeapSize = "1024m"
   maxParallelForks = project.findProperty("maxTestForks")?.toString()?.toIntOrNull() ?: 2
   forkEvery = 8
+  systemProperty("java.net.preferIPv4Stack", "true")
   if (project.findProperty("excludeEmulatorTests")?.toString()?.toBoolean() == true) {
     filter {
       excludeTestsMatching("*SogoRepositoryRuleTest*")
