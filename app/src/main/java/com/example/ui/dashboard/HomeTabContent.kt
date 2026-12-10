@@ -120,6 +120,8 @@ fun HomeTabContent(
     onOpenMemberStories: ((StoryMemberGroup) -> Unit)? = null,
     onOpenEditStatus: () -> Unit = {},
     onOpenFriendsTab: () -> Unit = onOpenMembersTab,
+    onToggleActiveToday: () -> Unit = {},
+    onOpenActiveToday: () -> Unit = onOpenMembersTab,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalSogoPalette.current
@@ -144,6 +146,7 @@ fun HomeTabContent(
                 profile = uiState.currentUserProfile,
                 friendsCount = uiState.friendsCount,
                 onlineNowCount = uiState.actualOnlineCount,
+                activeTodayCount = uiState.activeTodayCount,
                 messagesCount = uiState.unreadMessagesCount,
                 likesCount = uiState.receivedLikesCount,
                 rewardCredits = rewardCredits,
@@ -154,8 +157,14 @@ fun HomeTabContent(
                 onWatchRewardedAd = onWatchRewardedAd,
                 onOpenFriends = onOpenFriendsTab,
                 onOpenOnline = {
-                    if (!uiState.filter.onlineOnly) onToggleOnlineOnly()
-                    onOpenMembersTab()
+                    if (uiState.actualOnlineCount > 0) {
+                        if (!uiState.filter.onlineOnly) onToggleOnlineOnly()
+                        onOpenMembersTab()
+                    } else if (uiState.activeTodayCount > 0) {
+                        onOpenActiveToday()
+                    } else {
+                        onOpenMembersTab()
+                    }
                 },
                 onOpenMessages = onOpenConversationsInbox,
                 onOpenLikes = onOpenProfileTab
@@ -364,6 +373,28 @@ fun HomeTabContent(
                             labelColor = onlineChipAccent
                         )
                     )
+                    val isActiveTodaySelected = uiState.filter.discoveryMode == "RECENTLY_ACTIVE"
+                    val hasActiveTodayMembers = uiState.activeTodayCount > 0
+                    val activeTodayAccent = if (hasActiveTodayMembers) OnlineGreen else palette.textMuted
+                    FilterChip(
+                        selected = isActiveTodaySelected,
+                        onClick = {
+                            onToggleActiveToday()
+                            if (!isActiveTodaySelected && hasActiveTodayMembers) {
+                                onOpenActiveToday()
+                            }
+                        },
+                        label = {
+                            Text("⏱ Active Today (${uiState.activeTodayCount})", fontSize = 11.sp)
+                        },
+                        modifier = Modifier.testTag("active_today_chip"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = activeTodayAccent.copy(alpha = 0.2f),
+                            selectedLabelColor = activeTodayAccent,
+                            containerColor = palette.surfaceVariant,
+                            labelColor = if (hasActiveTodayMembers) GoldLight else palette.textMuted
+                        )
+                    )
                     FilterChip(
                         selected = uiState.filter.offlineOnly,
                         onClick = onToggleOfflineOnly,
@@ -448,17 +479,39 @@ fun HomeTabContent(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "No online recommended members match right now",
+                                text = if (uiState.activeTodayCount > 0) {
+                                    "${uiState.activeTodayCount} real ${if (uiState.activeTodayCount == 1) "member was" else "members were"} active today"
+                                } else {
+                                    "No online recommended members match right now"
+                                },
                                 color = palette.textPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Check Discover All or adjust your preferences.",
+                                text = "Check Active Today or Discover All to start a chat anytime.",
                                 color = palette.textMuted,
                                 fontSize = 11.sp
                             )
+                            if (uiState.activeTodayCount > 0) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = onOpenActiveToday,
+                                    border = BorderStroke(1.dp, OnlineGreen.copy(alpha = 0.65f)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("view_active_today_button")
+                                ) {
+                                    Text(
+                                        text = "View Active Today (${uiState.activeTodayCount})",
+                                        color = OnlineGreen,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -836,6 +889,7 @@ private fun HeroProfileHeaderCard(
     profile: UserProfile?,
     friendsCount: Int,
     onlineNowCount: Int,
+    activeTodayCount: Int = 0,
     messagesCount: Int,
     likesCount: Int,
     rewardCredits: Int = 0,
@@ -1068,7 +1122,9 @@ private fun HeroProfileHeaderCard(
                 StatCounterBox(
                     value = onlineNowCount.toString(),
                     label = "Online Now",
-                    accentColor = if (onlineNowCount > 0) OnlineGreen else AlertRed,
+                    sublabel = if (activeTodayCount > 0) "$activeTodayCount active today" else null,
+                    sublabelColor = if (onlineNowCount > 0) OnlineGreen else GoldLight,
+                    accentColor = if (onlineNowCount > 0) OnlineGreen else if (activeTodayCount > 0) GoldLight else AlertRed,
                     onClick = onOpenOnline,
                     testTag = "stat_online",
                     modifier = Modifier.weight(1f)
@@ -1101,7 +1157,9 @@ private fun StatCounterBox(
     accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sublabel: String? = null,
+    sublabelColor: Color = TextMuted
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1131,6 +1189,16 @@ private fun StatCounterBox(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (!sublabel.isNullOrBlank()) {
+                Text(
+                    text = sublabel,
+                    color = sublabelColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

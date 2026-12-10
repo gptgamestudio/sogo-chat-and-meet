@@ -140,7 +140,7 @@ fun MembersDiscoveryTab(
                             letterSpacing = 1.sp
                         )
                         Text(
-                            text = "${uiState.filteredMembers.size} eligible members matching filters",
+                            text = "${uiState.filteredMembers.size} matching • ${uiState.actualOnlineCount} online now • ${uiState.activeTodayCount} active today",
                             color = palette.textMuted,
                             fontSize = 11.sp
                         )
@@ -205,9 +205,9 @@ fun MembersDiscoveryTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(
-                        "ALL" to "🌍 Worldwide",
-                        "ONLINE" to "🟢 Online",
-                        "RECENTLY_ACTIVE" to "⏱ Recently Active",
+                        "ALL" to "🌍 All (${uiState.members.size})",
+                        "ONLINE" to "🟢 Online (${uiState.actualOnlineCount})",
+                        "RECENTLY_ACTIVE" to "⏱ Active Today (${uiState.activeTodayCount})",
                         "NEW_MEMBERS" to "🆕 New Members",
                         "RECOMMENDED" to "🤝 Recommended"
                     ).forEach { (mode, label) ->

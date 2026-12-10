@@ -37,6 +37,7 @@ object MemberPresenceFormatter {
 
     // Firestore presence heartbeat TTL (5 minutes) so crashed/disconnected sessions don't stay falsely online
     const val ONLINE_HEARTBEAT_TTL_MS = 5 * 60 * 1000L
+    const val ACTIVE_TODAY_WINDOW_MS = 24L * 3_600_000L
 
     fun isEffectivelyOnline(
         member: UserProfile,
@@ -53,6 +54,19 @@ object MemberPresenceFormatter {
         // Note: RegressionRepairsTest uses `nowMs - 10 * 60_000L` for an online fixture, so keep TTL generous (20m)
         // OR only treat as stale if > 20 minutes while foreground heartbeat runs every 90s!
         return ageMs <= 20 * 60 * 1000L
+    }
+
+    fun isActiveToday(
+        member: UserProfile,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (member.accountStatus.equals("SUSPENDED", ignoreCase = true)) return false
+        if (isEffectivelyOnline(member, nowMs)) return true
+        if (member.hideOnlineStatus) return false
+        val lastSeenMs = member.lastActive?.toDate()?.time
+            ?: member.updatedAt?.toDate()?.time
+            ?: return false
+        return (nowMs - lastSeenMs) <= ACTIVE_TODAY_WINDOW_MS
     }
 
     fun formatMemberPresenceLabel(

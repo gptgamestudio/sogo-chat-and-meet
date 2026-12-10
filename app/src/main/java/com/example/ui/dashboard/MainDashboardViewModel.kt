@@ -78,6 +78,7 @@ data class DashboardUiState(
     val suggestedMatches: List<RecommendedMember> = emptyList(),
     val blockedMembers: List<UserProfile> = emptyList(),
     val actualOnlineCount: Int = 0,
+    val activeTodayCount: Int = 0,
     val friendsCount: Int = 0,
     val unreadMessagesCount: Int = 0,
     val receivedLikesCount: Int = 0,
@@ -148,6 +149,7 @@ private data class FilteredMembersSnapshot(
     val blockedUserIds: Set<String>,
     val myBlockedUserIds: Set<String>,
     val actualOnlineCount: Int,
+    val activeTodayCount: Int,
     val friendsCount: Int,
     val friendStatusByUserId: Map<String, FriendStatus>,
     val incomingFriendRequests: List<IncomingFriendRequestItem>
@@ -353,6 +355,7 @@ class MainDashboardViewModel(
 
         val nowMs = System.currentTimeMillis()
         val onlineList = unblockedMembers.filter { MemberPresenceFormatter.isEffectivelyOnline(it, nowMs) }
+        val activeTodayTotal = unblockedMembers.count { MemberPresenceFormatter.isActiveToday(it, nowMs) }
         val onlineRecommendations = MatchRecommender.recommendOnlineMembersYouMayLike(
             currentUser = currentProfile,
             allMembers = unblockedMembers,
@@ -410,9 +413,7 @@ class MainDashboardViewModel(
             when (filter.discoveryMode) {
                 "ONLINE" -> if (!isOnline) return@filter false
                 "RECENTLY_ACTIVE" -> {
-                    val lastSeenMs = member.lastActive?.toDate()?.time ?: member.updatedAt?.toDate()?.time ?: 0L
-                    val activeWithin24h = isOnline || (lastSeenMs > 0L && (nowMs - lastSeenMs) <= 24L * 3_600_000L)
-                    if (!activeWithin24h) return@filter false
+                    if (!MemberPresenceFormatter.isActiveToday(member, nowMs)) return@filter false
                 }
             }
             when (filter.ageRange) {
@@ -473,6 +474,7 @@ class MainDashboardViewModel(
             blockedUserIds = blocked,
             myBlockedUserIds = myBlocked,
             actualOnlineCount = onlineList.size,
+            activeTodayCount = activeTodayTotal,
             friendsCount = friendsTotal,
             friendStatusByUserId = statusMap,
             incomingFriendRequests = incomingItems
@@ -809,6 +811,7 @@ class MainDashboardViewModel(
             suggestedMatches = membersData.suggestedMatches,
             blockedMembers = membersData.blockedMembers,
             actualOnlineCount = membersData.actualOnlineCount,
+            activeTodayCount = membersData.activeTodayCount,
             friendsCount = membersData.friendsCount,
             unreadMessagesCount = social.unreadMessagesCount,
             receivedLikesCount = social.profileLikesReceived.size,
@@ -1298,7 +1301,12 @@ class MainDashboardViewModel(
         val next = !_filter.value.onlineOnly
         _filter.value = _filter.value.copy(
             onlineOnly = next,
-            offlineOnly = if (next) false else _filter.value.offlineOnly
+            offlineOnly = if (next) false else _filter.value.offlineOnly,
+            discoveryMode = if (next && _filter.value.discoveryMode == "RECENTLY_ACTIVE") {
+                "ALL"
+            } else {
+                _filter.value.discoveryMode
+            }
         )
     }
 
@@ -1306,7 +1314,29 @@ class MainDashboardViewModel(
         val next = !_filter.value.offlineOnly
         _filter.value = _filter.value.copy(
             offlineOnly = next,
-            onlineOnly = if (next) false else _filter.value.onlineOnly
+            onlineOnly = if (next) false else _filter.value.onlineOnly,
+            discoveryMode = if (next && (_filter.value.discoveryMode == "ONLINE" || _filter.value.discoveryMode == "RECENTLY_ACTIVE")) {
+                "ALL"
+            } else {
+                _filter.value.discoveryMode
+            }
+        )
+    }
+
+    fun toggleActiveTodayMode() {
+        val enable = _filter.value.discoveryMode != "RECENTLY_ACTIVE"
+        _filter.value = _filter.value.copy(
+            discoveryMode = if (enable) "RECENTLY_ACTIVE" else "ALL",
+            onlineOnly = if (enable) false else _filter.value.onlineOnly,
+            offlineOnly = if (enable) false else _filter.value.offlineOnly
+        )
+    }
+
+    fun openActiveTodayMembers() {
+        _filter.value = _filter.value.copy(
+            discoveryMode = "RECENTLY_ACTIVE",
+            onlineOnly = false,
+            offlineOnly = false
         )
     }
 
@@ -1339,7 +1369,18 @@ class MainDashboardViewModel(
     }
 
     fun setDiscoveryMode(mode: String) {
-        _filter.value = _filter.value.copy(discoveryMode = mode)
+        _filter.value = _filter.value.copy(
+            discoveryMode = mode,
+            onlineOnly = when (mode) {
+                "ONLINE" -> false
+                "RECENTLY_ACTIVE" -> false
+                else -> _filter.value.onlineOnly
+            },
+            offlineOnly = when (mode) {
+                "ONLINE", "RECENTLY_ACTIVE" -> false
+                else -> _filter.value.offlineOnly
+            }
+        )
     }
 
     fun setActivitySortMode(mode: String) {

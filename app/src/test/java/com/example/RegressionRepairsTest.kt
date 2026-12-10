@@ -1558,13 +1558,22 @@ class RegressionRepairsTest {
         advanceUntilIdle()
 
         assertEquals(0, vm.uiState.value.actualOnlineCount)
+        assertEquals(2, vm.uiState.value.activeTodayCount)
         assertTrue(vm.uiState.value.onlineMembers.isEmpty())
 
         fake.membersFlow.value = listOf(offlineMember, hiddenOnlineMember, staleOnlineMember, activeOnlineMember)
         advanceUntilIdle()
 
         assertEquals(1, vm.uiState.value.actualOnlineCount)
+        assertEquals(3, vm.uiState.value.activeTodayCount)
         assertEquals(listOf("uid_active"), vm.uiState.value.onlineMembers.map { it.userId })
+
+        vm.openActiveTodayMembers()
+        advanceUntilIdle()
+        assertEquals(
+            setOf("uid_off", "uid_stale", "uid_active"),
+            vm.uiState.value.filteredMembers.map { it.userId }.toSet()
+        )
 
         collectJob.cancel()
     }

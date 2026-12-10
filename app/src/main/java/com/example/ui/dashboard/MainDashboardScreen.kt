@@ -842,14 +842,20 @@ fun MainDashboardScreen(
                             )
                         }
 
-                        // Live Online Members Counter — Tap to open All Online & Offline Members Directory
+                        // Live Online & Active Today Members Counter — Tap to open Directory
                         val onlineCount = uiState.actualOnlineCount
+                        val activeTodayCount = uiState.activeTodayCount
                         val isAnyMemberOnline = onlineCount > 0
-                        val onlineCounterColor = if (isAnyMemberOnline) OnlineGreen else AlertRed
-                        val onlineLabel = if (onlineCount == 1) {
-                            "1 Member Online • Browse All ▾"
-                        } else {
-                            "$onlineCount Members Online • Browse All ▾"
+                        val hasActiveToday = activeTodayCount > 0
+                        val onlineCounterColor = when {
+                            isAnyMemberOnline -> OnlineGreen
+                            hasActiveToday -> GoldLight
+                            else -> AlertRed
+                        }
+                        val onlineLabel = when {
+                            isAnyMemberOnline -> "$onlineCount Online • $activeTodayCount Active Today ▾"
+                            hasActiveToday -> "0 Online • $activeTodayCount Active Today ▾"
+                            else -> "0 Members Online • Browse All ▾"
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -870,7 +876,9 @@ fun MainDashboardScreen(
                                 text = onlineLabel,
                                 color = onlineCounterColor,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1519,6 +1527,12 @@ fun MainDashboardScreen(
                             onOpenFriendsTab = {
                                 friendsInitialSubTab = 0
                                 activeBottomTab = SogoBottomTab.FRIENDS
+                            },
+                            onToggleActiveToday = { viewModel.toggleActiveTodayMode() },
+                            onOpenActiveToday = {
+                                viewModel.openActiveTodayMembers()
+                                discoverSubMode = DiscoverSubMode.MEMBERS
+                                activeBottomTab = SogoBottomTab.DISCOVER
                             }
                         )
                     }
@@ -1784,15 +1798,20 @@ fun AllMembersDirectoryDialog(
         val onlineCount = remember(sortedMembers, nowMs) {
             sortedMembers.count { MemberPresenceFormatter.isEffectivelyOnline(it, nowMs) }
         }
+        val activeTodayCount = remember(sortedMembers, nowMs) {
+            sortedMembers.count { MemberPresenceFormatter.isActiveToday(it, nowMs) }
+        }
         val offlineCount = sortedMembers.size - onlineCount
 
         val visibleMembers = remember(sortedMembers, searchQuery, statusTab, nowMs) {
             val q = searchQuery.trim().lowercase()
             sortedMembers.filter { m ->
                 val isMemberOnline = MemberPresenceFormatter.isEffectivelyOnline(m, nowMs)
+                val isMemberActiveToday = MemberPresenceFormatter.isActiveToday(m, nowMs)
                 val matchesTab = when (statusTab) {
                     1 -> isMemberOnline
                     2 -> !isMemberOnline
+                    3 -> isMemberActiveToday
                     else -> true
                 }
                 val matchesQuery = q.isEmpty() ||
@@ -1827,9 +1846,15 @@ fun AllMembersDirectoryDialog(
                                 fontSize = 17.sp
                             )
                             Text(
-                                text = "$onlineCount Online • $offlineCount Offline",
-                                color = if (onlineCount > 0) OnlineGreen else AlertRed,
-                                fontSize = 11.sp
+                                text = "$onlineCount Online • $activeTodayCount Active Today • $offlineCount Offline",
+                                color = when {
+                                    onlineCount > 0 -> OnlineGreen
+                                    activeTodayCount > 0 -> GoldLight
+                                    else -> AlertRed
+                                },
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -1883,12 +1908,15 @@ fun AllMembersDirectoryDialog(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
                             0 to "All (${sortedMembers.size})",
                             1 to "Online ($onlineCount)",
+                            3 to "Today ($activeTodayCount)",
                             2 to "Offline ($offlineCount)"
                         ).forEach { (idx, label) ->
                             val selected = statusTab == idx
@@ -1897,7 +1925,6 @@ fun AllMembersDirectoryDialog(
                                 color = if (selected) BurgundyPrimary else MatteBlackSurfaceVariant,
                                 border = BorderStroke(1.dp, if (selected) GoldAccent else OutlineSubtle),
                                 modifier = Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable { statusTab = idx }
@@ -1906,7 +1933,7 @@ fun AllMembersDirectoryDialog(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp)
                                 ) {
                                     if (idx == 1) {
                                         PresenceDot(isOnline = true, dotSize = 8.dp, showOnlineHalo = false)
