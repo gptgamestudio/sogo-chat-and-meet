@@ -285,6 +285,9 @@ class AdMobManager(
         scope.launch {
             if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
             evictExpiredAdsIfNeeded()
+            if (!isLoadingPrimaryInterstitial) primaryRetryCount = 0
+            if (!isLoadingSecondaryInterstitial) secondaryRetryCount = 0
+            if (!isLoadingRewarded) rewardedRetryCount = 0
             loadPrimaryInterstitial()
             loadSecondaryInterstitial()
             loadRewardedAd()
@@ -378,7 +381,7 @@ class AdMobManager(
                                 primaryInterstitial = null
                                 primaryLoadedAtMs = 0L
                                 updateInterstitialReadyFlag()
-                                Log.d(TAG, "Primary interstitial failed to load: code=${error.code}")
+                                Log.w(TAG, "Primary interstitial failed to load: code=${error.code}, message=${error.message}")
                                 if (primaryRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
                                     primaryRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * primaryRetryCount
@@ -433,7 +436,7 @@ class AdMobManager(
                                 secondaryInterstitial = null
                                 secondaryLoadedAtMs = 0L
                                 updateInterstitialReadyFlag()
-                                Log.d(TAG, "Secondary interstitial failed to load: code=${error.code}")
+                                Log.w(TAG, "Secondary interstitial failed to load: code=${error.code}, message=${error.message}")
                                 if (secondaryRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
                                     secondaryRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * secondaryRetryCount
@@ -488,7 +491,7 @@ class AdMobManager(
                                 rewardedAd = null
                                 rewardedLoadedAtMs = 0L
                                 _isRewardedReady.value = false
-                                Log.d(TAG, "Rewarded ad failed to load: code=${error.code}")
+                                Log.w(TAG, "Rewarded ad failed to load: code=${error.code}, message=${error.message}")
                                 if (rewardedRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
                                     rewardedRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * rewardedRetryCount

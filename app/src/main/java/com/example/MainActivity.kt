@@ -608,6 +608,11 @@ fun TwoDestinationNavigator(
     val appUpdateState by appUpdateManager.state.collectAsState()
     val isAppUpdateBannerDismissed by appUpdateManager.isBannerDismissed.collectAsState()
 
+    LaunchedEffect(currentUserId) {
+        adMobManager?.refreshNetworkState()
+        adMobManager?.ensureAdsLoaded(activity)
+    }
+
     LaunchedEffect(adNetworkReconnectEpoch, adNetworkSnapshot.isOnlineWithInternet, canRequestAds, isAdSdkInitialized) {
         if (adNetworkReconnectEpoch > 0L && adNetworkSnapshot.isOnlineWithInternet) {
             if (!canRequestAds && activity != null && com.example.ads.AdMobConfig.canPresentInActivity(activity)) {

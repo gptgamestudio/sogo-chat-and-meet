@@ -2,8 +2,8 @@ package com.example.ads
 
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,7 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.LocalSogoPalette
+import android.util.Log
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
@@ -69,6 +69,7 @@ import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlin.math.roundToInt
 
 /**
@@ -141,10 +142,21 @@ fun MovableBottomAdBanner(
             isLoadingAd = true
             hasLoadFailed = false
             runCatching {
-                adView.visibility = View.VISIBLE
+                adView.visibility = if (hasLoadedOnce) View.VISIBLE else View.INVISIBLE
                 if (adView is AdView) {
                     adView.resume()
-                    adView.loadAd(AdRequest.Builder().build())
+                    // Ensure AndroidView has finished measuring non-zero bounds before loadAd()
+                    var layoutWaitCount = 0
+                    while ((adView.width <= 0 || adView.height <= 0) && layoutWaitCount < 10) {
+                        delay(32)
+                        layoutWaitCount++
+                    }
+                    yield()
+                    if (!isReleased && !shouldHide && isNetworkOnline) {
+                        adView.loadAd(AdRequest.Builder().build())
+                    } else {
+                        isLoadingAd = false
+                    }
                 } else {
                     isLoadingAd = false
                     hasLoadFailed = false
@@ -217,7 +229,13 @@ fun MovableBottomAdBanner(
         }
 
         val showVisualChrome = hasLoadedOnce && !shouldHide
-        val keepAdMeasured = !shouldHide && (hasLoadedOnce || !hasLoadFailed)
+        val keepAdMeasured = !shouldHide
+        val bannerShape = RoundedCornerShape(
+            topStart = 12.dp,
+            topEnd = 12.dp,
+            bottomStart = 10.dp,
+            bottomEnd = 10.dp
+        )
 
         Box(
             modifier = Modifier
@@ -225,7 +243,7 @@ fun MovableBottomAdBanner(
                 .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp + defaultBottomPadding),
             contentAlignment = Alignment.BottomCenter
         ) {
-            Surface(
+            Box(
                 modifier = if (keepAdMeasured) {
                     Modifier
                         .width(availableWidthDp.dp)
@@ -238,15 +256,20 @@ fun MovableBottomAdBanner(
                         }
                         .then(
                             if (showVisualChrome) {
-                                Modifier.pointerInput(maxDragUpPx) {
-                                    detectVerticalDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        offsetY = AdMobConfig.clampBannerOffsetY(
-                                            rawOffsetY = offsetY + dragAmount,
-                                            maxDragUpPx = maxDragUpPx
-                                        )
+                                Modifier
+                                    .shadow(6.dp, bannerShape)
+                                    .clip(bannerShape)
+                                    .background(palette.surface.copy(alpha = 0.96f), bannerShape)
+                                    .border(1.dp, palette.gold.copy(alpha = 0.45f), bannerShape)
+                                    .pointerInput(maxDragUpPx) {
+                                        detectVerticalDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            offsetY = AdMobConfig.clampBannerOffsetY(
+                                                rawOffsetY = offsetY + dragAmount,
+                                                maxDragUpPx = maxDragUpPx
+                                            )
+                                        }
                                     }
-                                }
                             } else {
                                 Modifier
                             }
@@ -254,16 +277,7 @@ fun MovableBottomAdBanner(
                         .testTag("movable_ad_banner")
                 } else {
                     Modifier.size(0.dp)
-                },
-                shape = RoundedCornerShape(
-                    topStart = 12.dp,
-                    topEnd = 12.dp,
-                    bottomStart = 10.dp,
-                    bottomEnd = 10.dp
-                ),
-                color = if (showVisualChrome) palette.surface.copy(alpha = 0.96f) else Color.Transparent,
-                border = if (showVisualChrome) BorderStroke(1.dp, palette.gold.copy(alpha = 0.45f)) else null,
-                shadowElevation = if (showVisualChrome) 6.dp else 0.dp
+                }
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -383,7 +397,11 @@ fun MovableBottomAdBanner(
                                             )
                                             setAdSize(adaptiveAdSize)
                                             adUnitId = bannerUnitId
-                                            visibility = if (keepAdMeasured) View.VISIBLE else View.GONE
+                                            visibility = when {
+                                                shouldHide -> View.GONE
+                                                hasLoadedOnce -> View.VISIBLE
+                                                else -> View.INVISIBLE
+                                            }
                                             adListener = object : AdListener() {
                                                 override fun onAdLoaded() {
                                                     if (isReleased || adViewRef !== this@apply) return
@@ -391,17 +409,23 @@ fun MovableBottomAdBanner(
                                                     hasLoadFailed = false
                                                     bannerRetryCount = 0
                                                     hasLoadedOnce = true
+                                                    this@apply.visibility = if (shouldHide) View.GONE else View.VISIBLE
                                                 }
 
                                                 override fun onAdFailedToLoad(error: LoadAdError) {
                                                     if (isReleased || adViewRef !== this@apply) return
                                                     isLoadingAd = false
+                                                    Log.w(
+                                                        TAG,
+                                                        "Banner ad failed to load: code=${error.code}, message=${error.message}"
+                                                    )
                                                     if (!hasLoadedOnce) {
                                                         hasLoadFailed = true
+                                                        this@apply.visibility = if (shouldHide) View.GONE else View.INVISIBLE
                                                     }
                                                     if (bannerRetryCount < MAX_BANNER_RETRIES && isNetworkOnline) {
                                                         bannerRetryCount++
-                                                        val delayMs = (15_000L * bannerRetryCount).coerceAtMost(60_000L)
+                                                        val delayMs = (15_000L * bannerRetryCount).coerceAtMost(90_000L)
                                                         bannerScope.launch {
                                                             delay(delayMs)
                                                             if (!isReleased && adViewRef === this@apply && !hasLoadedOnce && isNetworkOnline) {
@@ -421,7 +445,11 @@ fun MovableBottomAdBanner(
                             },
                             update = { view ->
                                 if (!isReleased) {
-                                    val desiredVis = if (keepAdMeasured) View.VISIBLE else View.GONE
+                                    val desiredVis = when {
+                                        shouldHide -> View.GONE
+                                        hasLoadedOnce -> View.VISIBLE
+                                        else -> View.INVISIBLE
+                                    }
                                     if (view.visibility != desiredVis) {
                                         view.visibility = desiredVis
                                     }
@@ -457,4 +485,5 @@ fun MovableBottomAdBanner(
     }
 }
 
-private const val MAX_BANNER_RETRIES = 5
+private const val TAG = "MovableBottomAdBanner"
+private const val MAX_BANNER_RETRIES = 12

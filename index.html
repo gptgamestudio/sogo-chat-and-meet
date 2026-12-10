@@ -269,7 +269,7 @@
           Global 18+ social networking with Worldwide Country &amp; Language Discovery, 24-hour Stories, Community Groups, Free WebRTC Voice &amp; Video Calls, AI Message Translation, and Light &amp; Dark luxury themes.
         </p>
         <div class="cta-row">
-          <a id="apk-download-hero" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" class="btn-primary">Download Latest APK</a>
+          <a id="apk-download-hero" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" download="SOGO-CHAT-AND-MEET.apk" type="application/vnd.android.package-archive" class="btn-primary">Download Latest APK</a>
           <a href="#install" class="btn-secondary">Install Guide</a>
         </div>
         <p id="apk-hero-meta" style="font-size: 0.84rem; color: var(--gold-light); margin-top: 12px; margin-bottom: 0;">
@@ -356,17 +356,17 @@
         <h2 class="section-title">Download &amp; Install Latest APK</h2>
         <p class="section-desc" style="margin-bottom: 14px;">Compatible with Android 7.0 (API 24) and newer. The Android app also checks <code>app-update.json</code> automatically and notifies you when a new release is published.</p>
         <div class="cta-row" style="margin-bottom: 16px;">
-          <a id="apk-download-install" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" target="_blank" rel="noopener noreferrer" class="btn-primary">Download Latest APK (SOGO-CHAT-AND-MEET.apk)</a>
-          <a id="apk-download-mirror" href="https://gptgamestudio.github.io/sogo-chat-and-meet/SOGO-CHAT-AND-MEET.apk" target="_blank" rel="noopener noreferrer" class="btn-secondary">Pages APK Mirror</a>
+          <a id="apk-download-install" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" download="SOGO-CHAT-AND-MEET.apk" type="application/vnd.android.package-archive" class="btn-primary">Download Latest APK (SOGO-CHAT-AND-MEET.apk)</a>
+          <a id="apk-download-mirror" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases/latest/download/SOGO-CHAT-AND-MEET.apk" download="SOGO-CHAT-AND-MEET.apk" target="_blank" rel="noopener noreferrer" class="btn-secondary">GitHub Releases Mirror</a>
           <a id="apk-releases-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">View GitHub Releases</a>
           <a id="apk-artifact-link" href="https://github.com/gptgamestudio/sogo-chat-and-meet/actions/workflows/publish-apk.yml" target="_blank" rel="noopener noreferrer" class="btn-secondary">Latest CI Build</a>
         </div>
-        <p id="apk-release-meta" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 14px;">Official GitHub Release &amp; Pages Hosting • Package: <code>com.sogo.chatandmeet</code></p>
+        <p id="apk-release-meta" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 14px;">Direct APK Installation (No Play Store Required) • Package: <code>com.sogo.chatandmeet</code></p>
         <p id="apk-sha256-meta" style="font-size: 0.78rem; color: var(--muted); margin-bottom: 14px; word-break: break-all; display: none;"></p>
         <ol>
-          <li>Tap <strong>Download Latest APK</strong> above to fetch <strong>SOGO-CHAT-AND-MEET.apk</strong> from GitHub Releases (<code>latest</code>) or use <strong>Pages APK Mirror</strong>.</li>
-          <li>If prompted by Android, enable <strong>Settings → Allow from this source</strong> for your browser or file manager.</li>
-          <li>Tap <strong>Install</strong>, confirm package ID <code>com.sogo.chatandmeet</code>, and open <strong>SOGO CHAT AND MEET</strong>.</li>
+          <li>Tap <strong>Download Latest APK</strong> above to download <strong>SOGO-CHAT-AND-MEET.apk</strong> directly from our fast CDN mirror (no Play Store account or third-party downloader required).</li>
+          <li>Open the downloaded <code>SOGO-CHAT-AND-MEET.apk</code> file. If Android prompts, enable <strong>Settings → Allow from this source</strong> for your browser or file manager.</li>
+          <li>If Google Play Protect shows a notice for direct APK installs outside Play Store, tap <strong>More details → Install anyway</strong>, then confirm package ID <code>com.sogo.chatandmeet</code>.</li>
         </ol>
       </div>
     </section>
@@ -411,11 +411,16 @@
 
       if (heroBtn) {
         heroBtn.href = latestApkUrl;
-        heroBtn.target = "_blank";
-        heroBtn.rel = "noopener noreferrer";
+        heroBtn.setAttribute("download", "SOGO-CHAT-AND-MEET.apk");
       }
-      if (installBtn) installBtn.href = latestApkUrl;
-      if (mirrorBtn) mirrorBtn.href = latestApkUrl;
+      if (installBtn) {
+        installBtn.href = latestApkUrl;
+        installBtn.setAttribute("download", "SOGO-CHAT-AND-MEET.apk");
+      }
+      if (mirrorBtn) {
+        mirrorBtn.href = latestApkUrl;
+        mirrorBtn.setAttribute("download", "SOGO-CHAT-AND-MEET.apk");
+      }
       if (releasesBtn) releasesBtn.href = releasesUrl;
       if (artifactBtn) artifactBtn.href = workflowRunsUrl;
 
@@ -423,9 +428,21 @@
 
       fetch("./SOGO-CHAT-AND-MEET.apk", { method: "HEAD" })
         .then(function (res) {
-          if (res.ok && mirrorBtn) {
-            mirrorBtn.href = pagesMirrorUrl;
-            mirrorBtn.textContent = "Download Pages APK Mirror";
+          if (res.ok) {
+            if (heroBtn) {
+              heroBtn.href = pagesMirrorUrl;
+              heroBtn.removeAttribute("target");
+              heroBtn.setAttribute("download", "SOGO-CHAT-AND-MEET.apk");
+            }
+            if (installBtn) {
+              installBtn.href = pagesMirrorUrl;
+              installBtn.removeAttribute("target");
+              installBtn.setAttribute("download", "SOGO-CHAT-AND-MEET.apk");
+            }
+            if (mirrorBtn) {
+              mirrorBtn.href = latestApkUrl;
+              mirrorBtn.textContent = "GitHub Releases Mirror";
+            }
           }
         })
         .catch(function () {});
