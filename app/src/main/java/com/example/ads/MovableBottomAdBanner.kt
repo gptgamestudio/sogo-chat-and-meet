@@ -112,6 +112,30 @@ fun MovableBottomAdBanner(
     var previousOnlineState by remember(bannerUnitId) { mutableStateOf(isNetworkOnline) }
     var lastHandledReconnectToken by remember(bannerUnitId) { mutableStateOf(networkReconnectToken) }
 
+    var previousShouldHide by remember(bannerUnitId) { mutableStateOf(shouldHide) }
+    var adContainerMeasured by remember(bannerUnitId) { mutableStateOf(false) }
+
+    LaunchedEffect(shouldHide) {
+        val unhidden = previousShouldHide && !shouldHide
+        previousShouldHide = shouldHide
+        if (unhidden && !hasLoadedOnce && !isLoadingAd) {
+            bannerRetryCount = 0
+            hasLoadFailed = false
+            retryTrigger++
+        }
+    }
+
+    LaunchedEffect(isLoadingAd, hasLoadedOnce, shouldHide, isNetworkOnline) {
+        if (isLoadingAd && !hasLoadedOnce && !shouldHide && isNetworkOnline) {
+            delay(20_000L)
+            if (isLoadingAd && !hasLoadedOnce && !isReleased) {
+                isLoadingAd = false
+                hasLoadFailed = true
+                retryTrigger++
+            }
+        }
+    }
+
     LaunchedEffect(isNetworkOnline, networkReconnectToken) {
         val recoveredOnline = !previousOnlineState && isNetworkOnline
         val handoffOccurred = networkReconnectToken > lastHandledReconnectToken && isNetworkOnline
@@ -128,7 +152,7 @@ fun MovableBottomAdBanner(
         }
     }
 
-    LaunchedEffect(isSdkReady, canRequestAds, shouldHide, isNetworkOnline, adViewRef, retryTrigger) {
+    LaunchedEffect(isSdkReady, canRequestAds, shouldHide, isNetworkOnline, adViewRef, adContainerMeasured, retryTrigger) {
         val adView = adViewRef
         if (isSdkReady &&
             canRequestAds &&
@@ -141,18 +165,18 @@ fun MovableBottomAdBanner(
         ) {
             isLoadingAd = true
             hasLoadFailed = false
-            runCatching {
+            try {
                 adView.visibility = if (hasLoadedOnce) View.VISIBLE else View.INVISIBLE
                 if (adView is AdView) {
                     adView.resume()
                     // Ensure AndroidView has finished measuring non-zero bounds before loadAd()
                     var layoutWaitCount = 0
-                    while ((adView.width <= 0 || adView.height <= 0) && layoutWaitCount < 10) {
+                    while ((adView.width <= 0 || adView.height <= 0) && layoutWaitCount < 30) {
                         delay(32)
                         layoutWaitCount++
                     }
                     yield()
-                    if (!isReleased && !shouldHide && isNetworkOnline) {
+                    if (!isReleased && !shouldHide && isNetworkOnline && adView.width > 0 && adView.height > 0) {
                         adView.loadAd(AdRequest.Builder().build())
                     } else {
                         isLoadingAd = false
@@ -163,7 +187,10 @@ fun MovableBottomAdBanner(
                     bannerRetryCount = 0
                     hasLoadedOnce = true
                 }
-            }.onFailure {
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                isLoadingAd = false
+                throw ce
+            } catch (_: Throwable) {
                 isLoadingAd = false
                 hasLoadFailed = true
             }
@@ -363,8 +390,15 @@ fun MovableBottomAdBanner(
                             Modifier
                                 .width(availableWidthDp.dp)
                                 .height(adHeightDp)
+                                .onSizeChanged { size ->
+                                    adContainerMeasured = size.width > 0 && size.height > 0
+                                }
                         } else {
-                            Modifier.size(0.dp)
+                            Modifier
+                                .size(0.dp)
+                                .onSizeChanged {
+                                    adContainerMeasured = false
+                                }
                         },
                         contentAlignment = Alignment.Center
                     ) {

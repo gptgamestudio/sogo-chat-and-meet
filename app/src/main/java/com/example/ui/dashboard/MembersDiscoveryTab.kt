@@ -297,7 +297,11 @@ fun MembersDiscoveryTab(
                         Text("No matching members found", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Try clearing filters or broadening your language, country, or age search.",
+                            text = if (uiState.actualOnlineCount > 0 || uiState.activeTodayCount > 0) {
+                                "${uiState.actualOnlineCount} online now • ${uiState.activeTodayCount} active today. Try clearing filters to browse everyone."
+                            } else {
+                                "Try clearing filters or broadening your language, country, or age search."
+                            },
                             color = palette.textMuted,
                             fontSize = 12.sp
                         )

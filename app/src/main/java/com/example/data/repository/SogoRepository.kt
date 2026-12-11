@@ -510,6 +510,40 @@ class SogoRepository(
                 }
             }
 
+        val activeTodayListener = db.collection("users")
+            .orderBy("lastActive", Query.Direction.DESCENDING)
+            .limit(MEMBERS_PAGE_SIZE)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    // Active-today listener failure should not tear down primary discovery if transient
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    launch {
+                        val mergedList = membersMutex.withLock {
+                            val activeMembers = snapshot.toObjects(UserProfile::class.java)
+                                .filter { it.userId.isNotBlank() }
+                            activeMembers.forEach { member ->
+                                cachedMemberProfiles[member.userId] = member
+                                if (member.isOnline) {
+                                    trackedOnlineMemberIds.add(member.userId)
+                                } else {
+                                    trackedOnlineMemberIds.remove(member.userId)
+                                }
+                            }
+                            if (hasRecentInitial || activeMembers.isNotEmpty()) {
+                                snapshotCachedMembersLocked(uid)
+                            } else {
+                                null
+                            }
+                        }
+                        if (mergedList != null) {
+                            trySend(mergedList)
+                        }
+                    }
+                }
+            }
+
         val refreshJob = launch {
             membersRefreshSignal.collect {
                 val activeUid = auth.currentUser?.uid ?: uid
@@ -523,6 +557,7 @@ class SogoRepository(
             refreshJob.cancel()
             recentListener.remove()
             onlineListener.remove()
+            activeTodayListener.remove()
         }
     }
 
@@ -542,9 +577,19 @@ class SogoRepository(
                         .get()
                         .await()
                 }.getOrNull()
+                val activeTodaySnap = runCatching {
+                    db.collection("users")
+                        .orderBy("lastActive", Query.Direction.DESCENDING)
+                        .limit(MEMBERS_PAGE_SIZE)
+                        .get()
+                        .await()
+                }.getOrNull()
 
                 val recentMembers = recentSnap.toObjects(UserProfile::class.java)
                     .filter { it.userId.isNotBlank() }
+                val activeTodayMembers = activeTodaySnap?.toObjects(UserProfile::class.java)
+                    ?.filter { it.userId.isNotBlank() }
+                    .orEmpty()
                 val onlineMembers = onlineSnap?.toObjects(UserProfile::class.java)
                     ?.filter { it.userId.isNotBlank() }
                     .orEmpty()
@@ -554,6 +599,14 @@ class SogoRepository(
                 recentMembers.forEach { member ->
                     cachedMemberProfiles[member.userId] = member
                     if (member.isOnline) trackedOnlineMemberIds.add(member.userId)
+                }
+                activeTodayMembers.forEach { member ->
+                    cachedMemberProfiles[member.userId] = member
+                    if (member.isOnline) {
+                        trackedOnlineMemberIds.add(member.userId)
+                    } else {
+                        trackedOnlineMemberIds.remove(member.userId)
+                    }
                 }
                 onlineMembers.forEach { member ->
                     cachedMemberProfiles[member.userId] = member

@@ -1577,4 +1577,56 @@ class RegressionRepairsTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun ownAccount_countsInOnlineAndActiveTodayWhenNotHidden_andSyncsOnSetPresence() = runTest {
+        val fake = FakeSogoDataSource(currentUid = "uid_me")
+        val nowMs = System.currentTimeMillis()
+        val otherMember = UserProfile(
+            userId = "uid_other",
+            username = "juan_ph",
+            displayName = "Juan",
+            age = 26,
+            isOnline = true,
+            lastActive = Timestamp(Date(nowMs - 15_000L))
+        )
+        val selfOfflineToday = UserProfile(
+            userId = "uid_me",
+            username = "benjie_ph",
+            displayName = "Benjie",
+            age = 28,
+            isOnline = false,
+            hideOnlineStatus = false,
+            lastActive = Timestamp(Date(nowMs - 120_000L))
+        )
+
+        fake.membersFlow.value = listOf(otherMember)
+        fake.currentUserProfileFlow.value = selfOfflineToday
+        val vm = MainDashboardViewModel(app, fake)
+        val collectJob = backgroundScope.launch { vm.uiState.collect() }
+        advanceUntilIdle()
+
+        // Other member is online (1) and both other + own account were active today (2)
+        assertEquals(1, vm.uiState.value.actualOnlineCount)
+        assertEquals(2, vm.uiState.value.activeTodayCount)
+        assertEquals(listOf("uid_other"), vm.uiState.value.onlineMembers.map { it.userId })
+
+        // Coming online via lifecycle immediately includes own account in actualOnlineCount
+        vm.setPresence(true)
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.actualOnlineCount)
+        assertEquals(2, vm.uiState.value.activeTodayCount)
+        assertEquals(listOf("uid_other"), vm.uiState.value.onlineMembers.map { it.userId })
+
+        // Hiding online status removes own account from online & active-today counts
+        fake.currentUserProfileFlow.value = selfOfflineToday.copy(
+            isOnline = false,
+            hideOnlineStatus = true
+        )
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.actualOnlineCount)
+        assertEquals(1, vm.uiState.value.activeTodayCount)
+
+        collectJob.cancel()
+    }
 }

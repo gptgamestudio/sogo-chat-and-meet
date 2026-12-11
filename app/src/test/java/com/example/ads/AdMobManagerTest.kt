@@ -201,4 +201,38 @@ class AdMobManagerTest {
         assertFalse(manager.canRequestAds.value)
         assertFalse(manager.isSdkInitialized.value)
     }
+
+    @Test
+    fun consentController_allowsAdsUnlessConsentExplicitlyRequired() {
+        assertTrue(
+            AdMobConsentController.shouldAllowAdRequestsForStatus(
+                canRequestAdsFlag = true,
+                consentStatus = com.google.android.ump.ConsentInformation.ConsentStatus.REQUIRED
+            )
+        )
+        assertFalse(
+            AdMobConsentController.shouldAllowAdRequestsForStatus(
+                canRequestAdsFlag = false,
+                consentStatus = com.google.android.ump.ConsentInformation.ConsentStatus.REQUIRED
+            )
+        )
+        assertTrue(
+            AdMobConsentController.shouldAllowAdRequestsForStatus(
+                canRequestAdsFlag = false,
+                consentStatus = com.google.android.ump.ConsentInformation.ConsentStatus.NOT_REQUIRED
+            )
+        )
+        assertTrue(
+            AdMobConsentController.shouldAllowAdRequestsForStatus(
+                canRequestAdsFlag = false,
+                consentStatus = com.google.android.ump.ConsentInformation.ConsentStatus.UNKNOWN
+            )
+        )
+        assertTrue(
+            AdMobConsentController.shouldAllowAdRequestsForStatus(
+                canRequestAdsFlag = false,
+                consentStatus = com.google.android.ump.ConsentInformation.ConsentStatus.OBTAINED
+            )
+        )
+    }
 }

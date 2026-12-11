@@ -39,6 +39,11 @@ object AdMobConsentController {
             .setTagForUnderAgeOfConsent(false)
             .build()
 
+        fun resolveCanRequestAds(): Boolean = shouldAllowAdRequestsForStatus(
+            canRequestAdsFlag = consentInformation.canRequestAds(),
+            consentStatus = consentInformation.consentStatus
+        )
+
         if (consentInformation.canRequestAds()) {
             deliverIfChanged(
                 canRequest = true,
@@ -66,7 +71,7 @@ object AdMobConsentController {
                                 Log.w(TAG, "UMP consent form notice ${formError.errorCode}: ${formError.message}")
                             }
                             deliverIfChanged(
-                                canRequest = consentInformation.canRequestAds(),
+                                canRequest = resolveCanRequestAds(),
                                 privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                                     ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
                             )
@@ -74,7 +79,7 @@ object AdMobConsentController {
                     }.onFailure { t ->
                         Log.w(TAG, "UMP consent form load skipped (${t::class.java.simpleName})")
                         deliverIfChanged(
-                            canRequest = consentInformation.canRequestAds(),
+                            canRequest = resolveCanRequestAds(),
                             privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                                 ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
                         )
@@ -83,7 +88,7 @@ object AdMobConsentController {
                 { requestError ->
                     Log.w(TAG, "UMP consent info error ${requestError.errorCode}: ${requestError.message}")
                     deliverIfChanged(
-                        canRequest = consentInformation.canRequestAds(),
+                        canRequest = resolveCanRequestAds(),
                         privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
                             ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
                     )
@@ -91,7 +96,7 @@ object AdMobConsentController {
             )
         }.onFailure { t ->
             Log.w(TAG, "UMP consent request skipped (${t::class.java.simpleName})")
-            deliverIfChanged(consentInformation.canRequestAds(), false)
+            deliverIfChanged(resolveCanRequestAds(), false)
         }
     }
 
@@ -110,5 +115,9 @@ object AdMobConsentController {
         }.onFailure {
             onComplete()
         }
+    }
+
+    internal fun shouldAllowAdRequestsForStatus(canRequestAdsFlag: Boolean, consentStatus: Int): Boolean {
+        return canRequestAdsFlag || consentStatus != ConsentInformation.ConsentStatus.REQUIRED
     }
 }

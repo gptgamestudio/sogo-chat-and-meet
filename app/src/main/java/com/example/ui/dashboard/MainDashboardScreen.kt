@@ -614,6 +614,7 @@ fun MainDashboardScreen(
                 it.userId != uiState.currentUserProfile?.userId &&
                     !uiState.blockedUserIds.contains(it.userId)
             },
+            currentUserProfile = uiState.currentUserProfile,
             friendStatusByUserId = uiState.friendStatusByUserId,
             onFriendAction = { member ->
                 when (uiState.friendStatusByUserId[member.userId] ?: FriendStatus.NONE) {
@@ -1777,7 +1778,8 @@ fun AllMembersDirectoryDialog(
     onSelectMember: (UserProfile) -> Unit,
     onVideoCallMember: (UserProfile) -> Unit,
     onBlockMember: (UserProfile) -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    currentUserProfile: UserProfile? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1786,12 +1788,23 @@ fun AllMembersDirectoryDialog(
         BackHandler { onDismiss() }
 
         var searchQuery by remember { mutableStateOf("") }
-        var statusTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Online, 2 = Offline
+        var statusTab by remember { mutableIntStateOf(0) } // 0 = All, 1 = Online, 2 = Offline, 3 = Today
 
-        val nowMs = remember(members) { System.currentTimeMillis() }
-        val sortedMembers = remember(members, nowMs) {
-            members.sortedWith(
+        val directoryMembers = remember(members, currentUserProfile) {
+            if (currentUserProfile != null &&
+                currentUserProfile.userId.isNotBlank() &&
+                members.none { it.userId == currentUserProfile.userId }
+            ) {
+                listOf(currentUserProfile) + members
+            } else {
+                members
+            }
+        }
+        val nowMs = remember(directoryMembers) { System.currentTimeMillis() }
+        val sortedMembers = remember(directoryMembers, nowMs, currentUserProfile?.userId) {
+            directoryMembers.sortedWith(
                 compareByDescending<UserProfile> { MemberPresenceFormatter.isEffectivelyOnline(it, nowMs) }
+                    .thenByDescending { it.userId == currentUserProfile?.userId }
                     .thenBy { it.displayName.lowercase() }
             )
         }
@@ -1816,6 +1829,7 @@ fun AllMembersDirectoryDialog(
                 }
                 val matchesQuery = q.isEmpty() ||
                     m.displayName.lowercase().contains(q) ||
+                    (m.username ?: "").lowercase().contains(q) ||
                     (m.city ?: "").lowercase().contains(q) ||
                     m.country.lowercase().contains(q)
                 matchesTab && matchesQuery
@@ -1980,6 +1994,8 @@ fun AllMembersDirectoryDialog(
                         }
                     } else {
                         items(items = visibleMembers, key = { "dir_${it.userId}" }) { member ->
+                            val isSelf = currentUserProfile?.userId?.isNotBlank() == true &&
+                                member.userId == currentUserProfile.userId
                             val isMemberOnline = MemberPresenceFormatter.isEffectivelyOnline(member, nowMs)
                             val friendStatus = friendStatusByUserId[member.userId] ?: FriendStatus.NONE
                             val (friendLabel, friendIcon, friendBg) = when (friendStatus) {
@@ -2005,7 +2021,7 @@ fun AllMembersDirectoryDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onSelectMember(member) }
+                                    .clickable(enabled = !isSelf) { onSelectMember(member) }
                                     .testTag("directory_member_row_${member.userId}")
                             ) {
                                 Row(
@@ -2065,14 +2081,25 @@ fun AllMembersDirectoryDialog(
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val nameBase = if (member.hideAge) member.displayName else "${member.displayName}, ${member.age}"
                                             Text(
-                                                text = if (member.hideAge) member.displayName else "${member.displayName}, ${member.age}",
+                                                text = if (isSelf) "$nameBase (You)" else nameBase,
                                                 color = TextWhite,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                        }
+                                        if (!member.username.isNullOrBlank()) {
+                                            Text(
+                                                text = "@${member.username}",
+                                                color = GoldLight,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         Text(
@@ -2098,59 +2125,75 @@ fun AllMembersDirectoryDialog(
 
                                     Spacer(modifier = Modifier.width(6.dp))
 
-                                    OutlinedButton(
-                                        onClick = { onFriendAction(member) },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("directory_friend_button_${member.userId}"),
-                                        shape = RoundedCornerShape(18.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = friendBg,
-                                            contentColor = friendFg
-                                        ),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else OutlineGold.copy(alpha = 0.7f)
-                                        )
-                                    ) {
-                                        Icon(
-                                            imageVector = friendIcon,
-                                            contentDescription = friendLabel,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = friendLabel,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    if (isSelf) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = BurgundyPrimary.copy(alpha = 0.55f),
+                                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f))
+                                        ) {
+                                            Text(
+                                                text = "You",
+                                                color = GoldLight,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { onFriendAction(member) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("directory_friend_button_${member.userId}"),
+                                            shape = RoundedCornerShape(18.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = friendBg,
+                                                contentColor = friendFg
+                                            ),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (friendStatus == FriendStatus.REQUEST_RECEIVED) OnlineGreen else OutlineGold.copy(alpha = 0.7f)
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = friendIcon,
+                                                contentDescription = friendLabel,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = friendLabel,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
 
-                                    IconButton(
-                                        onClick = { onVideoCallMember(member) },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Videocam,
-                                            contentDescription = "Free Video Call ${member.displayName}",
-                                            tint = OnlineGreen,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                        IconButton(
+                                            onClick = { onVideoCallMember(member) },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Videocam,
+                                                contentDescription = "Free Video Call ${member.displayName}",
+                                                tint = OnlineGreen,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
 
-                                    IconButton(
-                                        onClick = { onBlockMember(member) },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("directory_block_button_${member.userId}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Block,
-                                            contentDescription = "Block ${member.displayName}",
-                                            tint = TextMuted,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        IconButton(
+                                            onClick = { onBlockMember(member) },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("directory_block_button_${member.userId}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Block,
+                                                contentDescription = "Block ${member.displayName}",
+                                                tint = TextMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

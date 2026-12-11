@@ -259,9 +259,30 @@ class AdMobManager(
         }
     }
 
+    private var consentFallbackJob: Job? = null
+
     fun gatherConsentAndInitialize(activity: Activity) {
+        consentFallbackJob?.cancel()
+        consentFallbackJob = scope.launch {
+            delay(CONSENT_TIMEOUT_FALLBACK_MS)
+            if (!_canRequestAds.value) {
+                val consentInfo = runCatching { UserMessagingPlatform.getConsentInformation(appContext) }.getOrNull()
+                val consentStatus = consentInfo?.consentStatus
+                if (consentInfo?.canRequestAds() == true ||
+                    consentStatus != com.google.android.ump.ConsentInformation.ConsentStatus.REQUIRED
+                ) {
+                    _canRequestAds.value = true
+                    if (!isInitializeRequested) {
+                        initialize()
+                    } else if (_isSdkInitialized.value) {
+                        preloadAll()
+                    }
+                }
+            }
+        }
         AdMobConsentController.gatherConsent(activity) { canRequest, privacyOptionsRequired ->
             scope.launch {
+                consentFallbackJob?.cancel()
                 _isPrivacyOptionsRequired.value = privacyOptionsRequired
                 _canRequestAds.value = canRequest
                 if (canRequest) {
@@ -302,6 +323,8 @@ class AdMobManager(
             if (!_canRequestAds.value) {
                 if (activity != null && AdMobConfig.canPresentInActivity(activity)) {
                     gatherConsentAndInitialize(activity)
+                } else {
+                    initializeIfConsented()
                 }
             } else if (!isInitializeRequested) {
                 initialize()
@@ -533,7 +556,7 @@ class AdMobManager(
             primaryInterstitial != null -> true
             secondaryInterstitial != null -> false
             else -> {
-                preloadAll()
+                ensureAdsLoaded(activity)
                 onCompleted()
                 return
             }
@@ -542,7 +565,7 @@ class AdMobManager(
         val selectedAd = if (usePrimary) primaryInterstitial else secondaryInterstitial
         val targetActivity = activity
         if (selectedAd == null || targetActivity == null) {
-            preloadAll()
+            ensureAdsLoaded(activity)
             onCompleted()
             return
         }
@@ -608,7 +631,11 @@ class AdMobManager(
         }
         if (!AdMobConfig.canPresentInActivity(activity) || ad == null) {
             rewardedRetryCount = 0
-            loadRewardedAd()
+            if (!_canRequestAds.value || !_isSdkInitialized.value) {
+                ensureAdsLoaded(activity)
+            } else {
+                loadRewardedAd()
+            }
             _adStatusMessage.value = "Ad is still preparing. Please try again in a few seconds."
             return
         }
@@ -658,6 +685,7 @@ class AdMobManager(
         private const val KEY_REWARD_CREDITS = "reward_credits"
         private const val MAX_LOAD_RETRIES = 4
         private const val RETRY_DELAY_MS = 15_000L
+        private const val CONSENT_TIMEOUT_FALLBACK_MS = 4_000L
     }
 }
 

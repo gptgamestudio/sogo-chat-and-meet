@@ -30,6 +30,7 @@ import com.example.data.repository.SogoDataSource
 import com.example.data.repository.SogoRepository
 import com.example.ui.common.MemberPresenceFormatter
 import com.example.ui.common.SogoEmojiTextHelper
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -355,7 +356,15 @@ class MainDashboardViewModel(
 
         val nowMs = System.currentTimeMillis()
         val onlineList = unblockedMembers.filter { MemberPresenceFormatter.isEffectivelyOnline(it, nowMs) }
-        val activeTodayTotal = unblockedMembers.count { MemberPresenceFormatter.isActiveToday(it, nowMs) }
+        val includeSelfInCounts = currentProfile != null &&
+            unblockedMembers.none { it.userId == currentProfile.userId }
+        val isSelfOnline = includeSelfInCounts &&
+            MemberPresenceFormatter.isEffectivelyOnline(currentProfile!!, nowMs)
+        val isSelfActiveToday = includeSelfInCounts &&
+            MemberPresenceFormatter.isActiveToday(currentProfile!!, nowMs)
+        val onlineCountTotal = onlineList.size + if (isSelfOnline) 1 else 0
+        val activeTodayTotal = unblockedMembers.count { MemberPresenceFormatter.isActiveToday(it, nowMs) } +
+            if (isSelfActiveToday) 1 else 0
         val onlineRecommendations = MatchRecommender.recommendOnlineMembersYouMayLike(
             currentUser = currentProfile,
             allMembers = unblockedMembers,
@@ -473,7 +482,7 @@ class MainDashboardViewModel(
             blockedMembers = blockedMembersList,
             blockedUserIds = blocked,
             myBlockedUserIds = myBlocked,
-            actualOnlineCount = onlineList.size,
+            actualOnlineCount = onlineCountTotal,
             activeTodayCount = activeTodayTotal,
             friendsCount = friendsTotal,
             friendStatusByUserId = statusMap,
@@ -2119,7 +2128,17 @@ class MainDashboardViewModel(
     }
 
     fun setPresence(isOnline: Boolean, force: Boolean = false) {
-        if (_currentUserProfile.value == null && isOnline) return
+        val current = _currentUserProfile.value
+        if (current == null && isOnline) return
+        if (current != null) {
+            val effectiveOnline = if (current.hideOnlineStatus) false else isOnline
+            if (current.isOnline != effectiveOnline || force || effectiveOnline) {
+                _currentUserProfile.value = current.copy(
+                    isOnline = effectiveOnline,
+                    lastActive = Timestamp.now()
+                )
+            }
+        }
         viewModelScope.launch {
             repository.updatePresence(isOnline, force = force)
         }
