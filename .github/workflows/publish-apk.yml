@@ -242,31 +242,97 @@ jobs:
               echo "Robolectric SDK artifacts cached successfully."
               exit 0
             fi
-            echo "Transient Robolectric SDK download failure on attempt ${attempt}; cleaning partial files and retrying in 15s..."
             find ~/.m2/repository/org/robolectric -type f -name '*.tmp' -delete 2>/dev/null || true
-            sleep 15
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 20))
+              echo "Transient Robolectric SDK download failure on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
           done
           echo "ERROR: Unable to download Robolectric Android SDK artifacts after 3 attempts." >&2
           exit 1
 
       - name: Run Android Unit Tests
         run: |
+          set -o pipefail
           for attempt in 1 2 3; do
             echo "Android unit tests attempt ${attempt}/3..."
-            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --no-configuration-cache --max-workers=2 --console=plain --stacktrace; then
+            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true -PmaxTestForks=1 --no-daemon --no-configuration-cache --max-workers=2 --console=plain --stacktrace 2>&1 | tee /tmp/gradle-unit-tests.log; then
               exit 0
             fi
-            echo "Unit tests or dependency fetch failed on attempt ${attempt}; retrying in 20s..."
-            sleep 20
+            find ~/.m2/repository/org/robolectric -type f -name '*.tmp' -delete 2>/dev/null || true
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 25))
+              echo "Unit tests or dependency fetch failed on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
           done
+          if grep -qiE "429|Too Many Requests|Could not get resource|Could not HEAD" /tmp/gradle-unit-tests.log; then
+            echo "Detected Maven rate-limit or network error; attempting offline fallback from Gradle cache..."
+            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true -PmaxTestForks=1 --offline --no-daemon --no-configuration-cache --max-workers=2 --console=plain --stacktrace 2>&1 | tee /tmp/gradle-unit-tests.log; then
+              exit 0
+            fi
+          fi
           exit 1
+
+      - name: Print Unit Test & Build Failure Diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+
+          summary_lines = ["### Android Unit Test Failure Diagnostics", ""]
+          xml_files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          failures = []
+          for xf in xml_files:
+              try:
+                  root = ET.parse(xf).getroot()
+              except Exception:
+                  continue
+              for tc in root.findall("testcase"):
+                  for tag in ("failure", "error"):
+                      node = tc.find(tag)
+                      if node is not None:
+                          cls = tc.attrib.get("classname", "")
+                          name = tc.attrib.get("name", "")
+                          msg = node.attrib.get("message", "")
+                          body = (node.text or "").strip()
+                          failures.append((cls, name, msg, body))
+
+          if failures:
+              print(f"Found {len(failures)} failing unit test(s):")
+              summary_lines.append(f"Found **{len(failures)}** failing unit test(s):")
+              for cls, name, msg, body in failures[:15]:
+                  print(f"::error::{cls}.{name}: {msg}")
+                  print(body[:1500])
+                  summary_lines.append(f"- `{cls}.{name}`: {msg}")
+          else:
+              print("No failing JUnit XML test cases found; inspecting Gradle log tail:")
+              summary_lines.append("No failing JUnit XML test cases found; Gradle log excerpt:")
+
+          log_path = "/tmp/gradle-unit-tests.log"
+          if os.path.isfile(log_path):
+              lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
+              tail = lines[-100:]
+              print("--- Last 100 lines of Gradle unit test output ---")
+              for line in tail:
+                  print(line)
+              summary_lines.extend(["", "```text", *tail[-40:], "```"])
+
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as sf:
+                  sf.write("\n".join(summary_lines) + "\n")
+          PY
 
       - name: Upload Unit Test Reports on Failure
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: publish-apk-unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -330,31 +396,54 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -o pipefail
           for attempt in 1 2 3; do
             echo "Release APK & AAB build attempt ${attempt}/3..."
-            if gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+            if gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --max-workers=2 --console=plain 2>&1 | tee /tmp/gradle-release.log; then
               cp app/build/outputs/apk/release/app-release.apk SOGO-CHAT-AND-MEET.apk
               cp app/build/outputs/bundle/release/app-release.aab SOGO-CHAT-AND-MEET.aab
               exit 0
             fi
-            echo "Release build failed on attempt ${attempt}; retrying in 20s..."
-            sleep 20
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 25))
+              echo "Release build failed on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
           done
+          if grep -qiE "429|Too Many Requests|Could not get resource|Could not HEAD" /tmp/gradle-release.log; then
+            echo "Detected Maven rate-limit or network error; attempting offline fallback..."
+            if gradle :app:assembleRelease :app:bundleRelease --offline --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              cp app/build/outputs/apk/release/app-release.apk SOGO-CHAT-AND-MEET.apk
+              cp app/build/outputs/bundle/release/app-release.aab SOGO-CHAT-AND-MEET.aab
+              exit 0
+            fi
+          fi
           echo "ERROR: Release APK & AAB build failed after 3 attempts." >&2
           exit 1
 
       - name: Build Debug APK (fallback when release secrets are not configured)
         if: steps.keystore.outputs.has_release != 'true'
         run: |
+          set -o pipefail
           for attempt in 1 2 3; do
             echo "Debug APK build attempt ${attempt}/3..."
-            if gradle :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+            if gradle :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain 2>&1 | tee /tmp/gradle-debug.log; then
               cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
               exit 0
             fi
-            echo "Debug build failed on attempt ${attempt}; retrying in 20s..."
-            sleep 20
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 25))
+              echo "Debug build failed on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
           done
+          if grep -qiE "429|Too Many Requests|Could not get resource|Could not HEAD" /tmp/gradle-debug.log; then
+            echo "Detected Maven rate-limit or network error; attempting offline fallback..."
+            if gradle :app:assembleDebug --offline --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
+              exit 0
+            fi
+          fi
           echo "ERROR: Debug APK build failed after 3 attempts." >&2
           exit 1
 

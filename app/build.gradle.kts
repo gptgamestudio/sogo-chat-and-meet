@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import java.time.Duration
 
 plugins {
@@ -79,16 +80,22 @@ tasks.withType<Test> {
   failFast = false
   timeout.set(Duration.ofMinutes(12))
   maxHeapSize = "1024m"
-  maxParallelForks = project.findProperty("maxTestForks")?.toString()?.toIntOrNull() ?: 2
-  forkEvery = 8
+  val isCi = providers.environmentVariable("CI").orNull?.equals("true", ignoreCase = true) == true
+  val requestedForks = providers.gradleProperty("maxTestForks").orNull?.toIntOrNull()
+  maxParallelForks = (requestedForks ?: if (isCi) 1 else 2).coerceAtLeast(1)
+  forkEvery = 6
   systemProperty("java.net.preferIPv4Stack", "true")
-  if (project.findProperty("excludeEmulatorTests")?.toString()?.toBoolean() == true) {
+  if (providers.gradleProperty("excludeEmulatorTests").orNull?.toBoolean() == true) {
     filter {
       excludeTestsMatching("*SogoRepositoryRuleTest*")
     }
   }
   testLogging {
-    events("passed", "failed", "skipped")
+    events("failed", "skipped")
+    exceptionFormat = TestExceptionFormat.FULL
+    showExceptions = true
+    showCauses = true
+    showStackTraces = true
   }
 }
 

@@ -204,21 +204,98 @@ jobs:
               echo "Robolectric SDK artifacts cached successfully."
               exit 0
             fi
-            echo "Transient Robolectric SDK download failure on attempt ${attempt}; cleaning partial files and retrying in 15s..."
             find ~/.m2/repository/org/robolectric -type f -name '*.tmp' -delete 2>/dev/null || true
-            sleep 15
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 20))
+              echo "Transient Robolectric SDK download failure on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
           done
           echo "ERROR: Unable to download Robolectric Android SDK artifacts after 3 attempts." >&2
           exit 1
 
-      - name: Run non-emulator unit tests and assemble Debug APK
+      - name: Run non-emulator unit tests
         run: |
+          set -o pipefail
           for attempt in 1 2 3; do
-            echo "CI test and build attempt ${attempt}/3..."
-            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+            echo "CI unit tests attempt ${attempt}/3..."
+            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true -PmaxTestForks=1 --no-daemon --no-configuration-cache --max-workers=2 --console=plain --stacktrace 2>&1 | tee /tmp/gradle-unit-tests.log; then
               exit 0
             fi
-            echo "CI build failed on attempt ${attempt}; retrying in 20s..."
-            sleep 20
+            find ~/.m2/repository/org/robolectric -type f -name '*.tmp' -delete 2>/dev/null || true
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 25))
+              echo "CI unit tests failed on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
           done
+          if grep -qiE "429|Too Many Requests|Could not get resource|Could not HEAD" /tmp/gradle-unit-tests.log; then
+            echo "Detected Maven rate-limit or network error; attempting offline fallback..."
+            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true -PmaxTestForks=1 --offline --no-daemon --no-configuration-cache --max-workers=2 --console=plain --stacktrace 2>&1 | tee /tmp/gradle-unit-tests.log; then
+              exit 0
+            fi
+          fi
+          exit 1
+
+      - name: Print Unit Test & Build Failure Diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+
+          summary_lines = ["### CI Unit Test Failure Diagnostics", ""]
+          xml_files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          failures = []
+          for xf in xml_files:
+              try:
+                  root = ET.parse(xf).getroot()
+              except Exception:
+                  continue
+              for tc in root.findall("testcase"):
+                  for tag in ("failure", "error"):
+                      node = tc.find(tag)
+                      if node is not None:
+                          failures.append((tc.attrib.get("classname", ""), tc.attrib.get("name", ""), node.attrib.get("message", ""), (node.text or "").strip()))
+
+          if failures:
+              print(f"Found {len(failures)} failing unit test(s):")
+              for cls, name, msg, body in failures[:15]:
+                  print(f"::error::{cls}.{name}: {msg}")
+                  print(body[:1500])
+                  summary_lines.append(f"- `{cls}.{name}`: {msg}")
+
+          log_path = "/tmp/gradle-unit-tests.log"
+          if os.path.isfile(log_path):
+              tail = open(log_path, encoding="utf-8", errors="replace").read().splitlines()[-100:]
+              print("--- Last 100 lines of Gradle unit test output ---")
+              for line in tail:
+                  print(line)
+              summary_lines.extend(["", "```text", *tail[-40:], "```"])
+
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as sf:
+                  sf.write("\n".join(summary_lines) + "\n")
+          PY
+
+      - name: Assemble Debug APK
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            echo "CI debug APK build attempt ${attempt}/3..."
+            if gradle :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain 2>&1 | tee /tmp/gradle-debug.log; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait_sec=$((attempt * 25))
+              echo "CI debug APK build failed on attempt ${attempt}; retrying in ${wait_sec}s..."
+              sleep "$wait_sec"
+            fi
+          done
+          if grep -qiE "429|Too Many Requests|Could not get resource|Could not HEAD" /tmp/gradle-debug.log; then
+            echo "Detected Maven rate-limit or network error; attempting offline fallback..."
+            if gradle :app:assembleDebug --offline --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              exit 0
+            fi
+          fi
           exit 1
