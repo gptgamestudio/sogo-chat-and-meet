@@ -57,7 +57,14 @@ object AdMobConsentController {
                 activity,
                 params,
                 {
-                    if (activity.isFinishing || activity.isDestroyed) return@requestConsentInfoUpdate
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        deliverIfChanged(
+                            canRequest = resolveCanRequestAds(),
+                            privacyRequired = consentInformation.privacyOptionsRequirementStatus ==
+                                ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+                        )
+                        return@requestConsentInfoUpdate
+                    }
                     if (consentInformation.canRequestAds()) {
                         deliverIfChanged(
                             canRequest = true,

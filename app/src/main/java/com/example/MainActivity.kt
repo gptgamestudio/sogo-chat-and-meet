@@ -613,8 +613,14 @@ fun TwoDestinationNavigator(
         adMobManager?.ensureAdsLoaded(activity)
     }
 
-    LaunchedEffect(adNetworkReconnectEpoch, adNetworkSnapshot.isOnlineWithInternet, canRequestAds, isAdSdkInitialized) {
-        if (adNetworkReconnectEpoch > 0L && adNetworkSnapshot.isOnlineWithInternet) {
+    LaunchedEffect(
+        adNetworkReconnectEpoch,
+        adNetworkSnapshot.isNetworkAvailable,
+        adNetworkSnapshot.isOnlineWithInternet,
+        canRequestAds,
+        isAdSdkInitialized
+    ) {
+        if (adNetworkSnapshot.isNetworkAvailable) {
             if (!canRequestAds && activity != null && com.example.ads.AdMobConfig.canPresentInActivity(activity)) {
                 adMobManager?.gatherConsentAndInitialize(activity)
             } else {
@@ -1051,7 +1057,7 @@ fun TwoDestinationNavigator(
                 isSdkReady = isAdSdkInitialized,
                 canRequestAds = canRequestAds,
                 isHidden = callUiState.phase != CallPhase.IDLE || showOwnerAdminDashboard,
-                isNetworkOnline = adNetworkSnapshot.isOnlineWithInternet,
+                isNetworkOnline = adNetworkSnapshot.isNetworkAvailable,
                 networkReconnectToken = adNetworkReconnectEpoch,
                 defaultBottomPadding = if (selectedPartner == null && !showOwnerAdminDashboard) 82.dp else 0.dp
             )

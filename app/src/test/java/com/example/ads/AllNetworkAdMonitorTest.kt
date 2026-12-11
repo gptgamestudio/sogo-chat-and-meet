@@ -204,4 +204,60 @@ class AllNetworkAdMonitorTest {
         composeTestRule.waitForIdle()
         assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isNotEmpty())
     }
+
+    @Test
+    fun unvalidatedMobileData_stillAllowsAdRequestsAndFiresUsableCallback() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start().resume()
+        val activity = controller.get()
+
+        val usableEvents = mutableListOf<Pair<NetworkTransportType, Boolean>>()
+        val monitor = AllNetworkConnectionMonitor(
+            context = context,
+            scope = backgroundScope,
+            onUsableNetworkReady = { snapshot, isHandoff ->
+                usableEvents += snapshot.transportType to isHandoff
+            }
+        )
+
+        monitor.applySnapshot(
+            DeviceNetworkSnapshot(
+                isNetworkAvailable = false,
+                hasValidatedInternet = false,
+                transportType = NetworkTransportType.NONE
+            )
+        )
+        assertFalse(monitor.isNetworkReachable)
+
+        monitor.applySnapshot(
+            DeviceNetworkSnapshot(
+                isNetworkAvailable = true,
+                hasValidatedInternet = false,
+                transportType = NetworkTransportType.MOBILE_DATA,
+                activeNetworkHandle = 3001L,
+                isMetered = true
+            )
+        )
+        assertTrue(monitor.isNetworkReachable)
+        assertFalse(monitor.isOnlineWithInternet)
+        assertEquals(listOf(NetworkTransportType.MOBILE_DATA to false), usableEvents)
+
+        val manager = AdMobManager(context, enableNetworkMonitoring = false)
+        manager.applyNetworkSnapshotForTest(
+            DeviceNetworkSnapshot(
+                isNetworkAvailable = true,
+                hasValidatedInternet = false,
+                transportType = NetworkTransportType.MOBILE_DATA,
+                activeNetworkHandle = 3002L,
+                isMetered = true
+            )
+        )
+        assertTrue(manager.isUsableNetworkAvailable)
+        manager.showRewardedAd(activity)
+        assertTrue(manager.adStatusMessage.value.orEmpty().contains("preparing", ignoreCase = true))
+
+        controller.pause().stop().destroy()
+    }
 }

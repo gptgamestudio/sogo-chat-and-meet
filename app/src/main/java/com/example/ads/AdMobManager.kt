@@ -110,17 +110,21 @@ class AdMobManager(
         context = appContext,
         scope = scope,
         onNetworkStateChanged = { snapshot ->
-            if (!snapshot.isOnlineWithInternet) {
+            if (!snapshot.isNetworkAvailable) {
                 cancelPendingLoadRetries()
             }
         },
         onValidatedInternetReady = { snapshot, isHandoff ->
-            onValidatedNetworkReady(snapshot, isHandoff)
+            onNetworkReadyForAds(snapshot, isHandoff)
+        },
+        onUsableNetworkReady = { snapshot, isHandoff ->
+            onNetworkReadyForAds(snapshot, isHandoff)
         }
     )
 
     val networkState: StateFlow<DeviceNetworkSnapshot> get() = networkMonitor.networkState
     val networkReconnectEpoch: StateFlow<Long> get() = networkMonitor.reconnectEpoch
+    internal val isUsableNetworkAvailable: Boolean get() = networkMonitor.isNetworkReachable
 
     private val sessionStartMs: Long = clockMs()
     private var lastInterstitialShownMs: Long = 0L
@@ -128,6 +132,12 @@ class AdMobManager(
 
     @Volatile
     private var isInitializeRequested: Boolean = false
+
+    @Volatile
+    private var isGatheringConsent: Boolean = false
+    private var consentGatherStartedAtMs: Long = 0L
+    private var consentGatherActivityRef: java.lang.ref.WeakReference<Activity>? = null
+    private var sdkInitWatchdogJob: Job? = null
 
     private var primaryInterstitial: InterstitialAd? = null
     private var secondaryInterstitial: InterstitialAd? = null
@@ -205,15 +215,20 @@ class AdMobManager(
         cancelPendingLoadRetries()
     }
 
-    private fun onValidatedNetworkReady(snapshot: DeviceNetworkSnapshot, isNetworkHandoff: Boolean) {
+    private fun onNetworkReadyForAds(snapshot: DeviceNetworkSnapshot, isNetworkHandoff: Boolean) {
         scope.launch {
             Log.d(
                 TAG,
-                "Validated network ready for ads (${snapshot.transportType.label}, handoff=$isNetworkHandoff)"
+                "Network ready for ads (${snapshot.transportType.label}, validated=${snapshot.hasValidatedInternet}, handoff=$isNetworkHandoff)"
             )
             resetRetryStateForReconnect()
             if (!_canRequestAds.value) {
-                initializeIfConsented()
+                val activeConsentActivity = consentGatherActivityRef?.get()
+                if (activeConsentActivity != null && AdMobConfig.canPresentInActivity(activeConsentActivity)) {
+                    gatherConsentAndInitialize(activeConsentActivity)
+                } else {
+                    initializeIfConsented()
+                }
             } else if (!isInitializeRequested) {
                 initialize()
             } else if (_isSdkInitialized.value) {
@@ -228,6 +243,17 @@ class AdMobManager(
         // MobileAds.initialize & setRequestConfiguration must run on the main thread;
         // OPTIMIZE_INITIALIZATION in AndroidManifest automatically offloads heavy SDK init work.
         scope.launch {
+            sdkInitWatchdogJob?.cancel()
+            sdkInitWatchdogJob = scope.launch {
+                delay(SDK_INIT_WATCHDOG_MS)
+                if (isInitializeRequested && !_isSdkInitialized.value) {
+                    Log.w(TAG, "MobileAds init watchdog triggered; proceeding with ad requests")
+                    _isSdkInitialized.value = true
+                    if (_canRequestAds.value && isUsableNetworkAvailable) {
+                        preloadAll()
+                    }
+                }
+            }
             try {
                 val requestConfig = RequestConfiguration.Builder()
                     .setTagForChildDirectedTreatment(RequestConfiguration.TAG_FOR_CHILD_DIRECTED_TREATMENT_FALSE)
@@ -236,6 +262,8 @@ class AdMobManager(
                 MobileAds.setRequestConfiguration(requestConfig)
                 MobileAds.initialize(appContext) {
                     scope.launch {
+                        sdkInitWatchdogJob?.cancel()
+                        sdkInitWatchdogJob = null
                         _isSdkInitialized.value = true
                         if (_canRequestAds.value) {
                             preloadAll()
@@ -243,6 +271,8 @@ class AdMobManager(
                     }
                 }
             } catch (t: Throwable) {
+                sdkInitWatchdogJob?.cancel()
+                sdkInitWatchdogJob = null
                 isInitializeRequested = false
                 Log.w(TAG, "MobileAds initialization skipped (${t::class.java.simpleName})")
             }
@@ -261,10 +291,34 @@ class AdMobManager(
 
     private var consentFallbackJob: Job? = null
 
-    fun gatherConsentAndInitialize(activity: Activity) {
+    fun gatherConsentAndInitialize(activity: Activity, forceRefresh: Boolean = false) {
+        if (!AdMobConfig.canPresentInActivity(activity)) {
+            initializeIfConsented()
+            return
+        }
+        if (!forceRefresh && _canRequestAds.value) {
+            if (!isInitializeRequested) {
+                initialize()
+            } else if (_isSdkInitialized.value) {
+                preloadAll()
+            }
+            return
+        }
+        val activeAttemptValid = isGatheringConsent &&
+            (clockMs() - consentGatherStartedAtMs) in 0L until CONSENT_IN_FLIGHT_DEBOUNCE_MS &&
+            AdMobConfig.canPresentInActivity(consentGatherActivityRef?.get())
+        if (!forceRefresh && activeAttemptValid) {
+            return
+        }
+
+        isGatheringConsent = true
+        consentGatherStartedAtMs = clockMs()
+        consentGatherActivityRef = java.lang.ref.WeakReference(activity)
+
         consentFallbackJob?.cancel()
         consentFallbackJob = scope.launch {
             delay(CONSENT_TIMEOUT_FALLBACK_MS)
+            isGatheringConsent = false
             if (!_canRequestAds.value) {
                 val consentInfo = runCatching { UserMessagingPlatform.getConsentInformation(appContext) }.getOrNull()
                 val consentStatus = consentInfo?.consentStatus
@@ -282,6 +336,7 @@ class AdMobManager(
         }
         AdMobConsentController.gatherConsent(activity) { canRequest, privacyOptionsRequired ->
             scope.launch {
+                isGatheringConsent = false
                 consentFallbackJob?.cancel()
                 _isPrivacyOptionsRequired.value = privacyOptionsRequired
                 _canRequestAds.value = canRequest
@@ -298,13 +353,13 @@ class AdMobManager(
 
     fun showPrivacyOptionsForm(activity: Activity) {
         AdMobConsentController.showPrivacyOptionsForm(activity) {
-            gatherConsentAndInitialize(activity)
+            gatherConsentAndInitialize(activity, forceRefresh = true)
         }
     }
 
     fun preloadAll() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !isUsableNetworkAvailable) return@launch
             evictExpiredAdsIfNeeded()
             if (!isLoadingPrimaryInterstitial) primaryRetryCount = 0
             if (!isLoadingSecondaryInterstitial) secondaryRetryCount = 0
@@ -318,8 +373,8 @@ class AdMobManager(
     fun ensureAdsLoaded(activity: Activity? = null) {
         networkMonitor.refreshSnapshot()
         scope.launch {
+            if (!isUsableNetworkAvailable) return@launch
             resetRetryStateForReconnect()
-            if (!networkMonitor.isOnlineWithInternet) return@launch
             if (!_canRequestAds.value) {
                 if (activity != null && AdMobConfig.canPresentInActivity(activity)) {
                     gatherConsentAndInitialize(activity)
@@ -372,7 +427,7 @@ class AdMobManager(
 
     fun loadPrimaryInterstitial() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !isUsableNetworkAvailable) return@launch
             if (primaryInterstitial != null && AdMobConfig.isCachedAdFresh(primaryLoadedAtMs, clockMs())) {
                 return@launch
             }
@@ -405,7 +460,7 @@ class AdMobManager(
                                 primaryLoadedAtMs = 0L
                                 updateInterstitialReadyFlag()
                                 Log.w(TAG, "Primary interstitial failed to load: code=${error.code}, message=${error.message}")
-                                if (primaryRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
+                                if (primaryRetryCount < MAX_LOAD_RETRIES && isUsableNetworkAvailable) {
                                     primaryRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * primaryRetryCount
                                     primaryRetryJob?.cancel()
@@ -421,13 +476,22 @@ class AdMobManager(
             } catch (t: Throwable) {
                 isLoadingPrimaryInterstitial = false
                 Log.w(TAG, "Primary interstitial load error (${t::class.java.simpleName})")
+                if (primaryRetryCount < MAX_LOAD_RETRIES && isUsableNetworkAvailable) {
+                    primaryRetryCount++
+                    val backoffMs = RETRY_DELAY_MS * primaryRetryCount
+                    primaryRetryJob?.cancel()
+                    primaryRetryJob = scope.launch {
+                        delay(backoffMs)
+                        loadPrimaryInterstitial()
+                    }
+                }
             }
         }
     }
 
     fun loadSecondaryInterstitial() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !isUsableNetworkAvailable) return@launch
             if (secondaryInterstitial != null && AdMobConfig.isCachedAdFresh(secondaryLoadedAtMs, clockMs())) {
                 return@launch
             }
@@ -460,7 +524,7 @@ class AdMobManager(
                                 secondaryLoadedAtMs = 0L
                                 updateInterstitialReadyFlag()
                                 Log.w(TAG, "Secondary interstitial failed to load: code=${error.code}, message=${error.message}")
-                                if (secondaryRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
+                                if (secondaryRetryCount < MAX_LOAD_RETRIES && isUsableNetworkAvailable) {
                                     secondaryRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * secondaryRetryCount
                                     secondaryRetryJob?.cancel()
@@ -476,13 +540,22 @@ class AdMobManager(
             } catch (t: Throwable) {
                 isLoadingSecondaryInterstitial = false
                 Log.w(TAG, "Secondary interstitial load error (${t::class.java.simpleName})")
+                if (secondaryRetryCount < MAX_LOAD_RETRIES && isUsableNetworkAvailable) {
+                    secondaryRetryCount++
+                    val backoffMs = RETRY_DELAY_MS * secondaryRetryCount
+                    secondaryRetryJob?.cancel()
+                    secondaryRetryJob = scope.launch {
+                        delay(backoffMs)
+                        loadSecondaryInterstitial()
+                    }
+                }
             }
         }
     }
 
     fun loadRewardedAd() {
         scope.launch {
-            if (!_isSdkInitialized.value || !_canRequestAds.value || !networkMonitor.isOnlineWithInternet) return@launch
+            if (!_isSdkInitialized.value || !_canRequestAds.value || !isUsableNetworkAvailable) return@launch
             if (rewardedAd != null && AdMobConfig.isCachedAdFresh(rewardedLoadedAtMs, clockMs())) {
                 return@launch
             }
@@ -515,7 +588,7 @@ class AdMobManager(
                                 rewardedLoadedAtMs = 0L
                                 _isRewardedReady.value = false
                                 Log.w(TAG, "Rewarded ad failed to load: code=${error.code}, message=${error.message}")
-                                if (rewardedRetryCount < MAX_LOAD_RETRIES && networkMonitor.isOnlineWithInternet) {
+                                if (rewardedRetryCount < MAX_LOAD_RETRIES && isUsableNetworkAvailable) {
                                     rewardedRetryCount++
                                     val backoffMs = RETRY_DELAY_MS * rewardedRetryCount
                                     rewardedRetryJob?.cancel()
@@ -531,6 +604,15 @@ class AdMobManager(
             } catch (t: Throwable) {
                 isLoadingRewarded = false
                 Log.w(TAG, "Rewarded ad load error (${t::class.java.simpleName})")
+                if (rewardedRetryCount < MAX_LOAD_RETRIES && isUsableNetworkAvailable) {
+                    rewardedRetryCount++
+                    val backoffMs = RETRY_DELAY_MS * rewardedRetryCount
+                    rewardedRetryJob?.cancel()
+                    rewardedRetryJob = scope.launch {
+                        delay(backoffMs)
+                        loadRewardedAd()
+                    }
+                }
             }
         }
     }
@@ -623,7 +705,7 @@ class AdMobManager(
     fun showRewardedAd(activity: Activity?, onRewardEarned: (Int) -> Unit = {}) {
         evictExpiredAdsIfNeeded()
         val ad = rewardedAd
-        if (ad == null && !networkMonitor.isOnlineWithInternet) {
+        if (ad == null && !isUsableNetworkAvailable) {
             _adStatusMessage.value =
                 "No internet connection (${networkMonitor.networkState.value.deviceStatusLabel}). " +
                     "Connect to Wi-Fi or mobile data and try again."
@@ -684,8 +766,10 @@ class AdMobManager(
         private const val PREFS_NAME = "sogo_admob_prefs"
         private const val KEY_REWARD_CREDITS = "reward_credits"
         private const val MAX_LOAD_RETRIES = 4
-        private const val RETRY_DELAY_MS = 15_000L
+        private const val RETRY_DELAY_MS = 10_000L
         private const val CONSENT_TIMEOUT_FALLBACK_MS = 4_000L
+        private const val CONSENT_IN_FLIGHT_DEBOUNCE_MS = 8_000L
+        private const val SDK_INIT_WATCHDOG_MS = 3_500L
     }
 }
 

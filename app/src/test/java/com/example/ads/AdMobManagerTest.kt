@@ -2,11 +2,16 @@ package com.example.ads
 
 import android.app.Activity
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.R
 import com.example.ui.theme.SogoChatTheme
@@ -233,6 +238,84 @@ class AdMobManagerTest {
                 canRequestAdsFlag = false,
                 consentStatus = com.google.android.ump.ConsentInformation.ConsentStatus.OBTAINED
             )
+        )
+    }
+
+    @Test
+    fun movableBottomAdBanner_startsHiddenBeforeConsentThenBecomesVisibleAfterConsent() {
+        var sdkReady by mutableStateOf(false)
+        var consentReady by mutableStateOf(false)
+        var createdView: android.view.View? = null
+
+        composeTestRule.setContent {
+            SogoChatTheme(darkTheme = true) {
+                MovableBottomAdBanner(
+                    bannerUnitId = AdMobConfig.PROD_BANNER_UNIT_ID,
+                    isSdkReady = sdkReady,
+                    canRequestAds = consentReady,
+                    isHidden = false,
+                    isNetworkOnline = true,
+                    testBannerViewFactory = { ctx ->
+                        android.widget.FrameLayout(ctx).also { createdView = it }
+                    }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        assertEquals(android.view.View.GONE, createdView?.visibility)
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isEmpty())
+
+        consentReady = true
+        sdkReady = true
+        composeTestRule.waitForIdle()
+        assertEquals(android.view.View.VISIBLE, createdView?.visibility)
+        assertTrue(composeTestRule.onAllNodesWithTag("ad_banner_drag_handle").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun movableBottomAdBanner_keepsNonZeroBottomSpaceAcrossPaddingTransitions() {
+        var bottomPadding by mutableStateOf(82.dp)
+        var createdView: android.view.View? = null
+
+        composeTestRule.setContent {
+            SogoChatTheme(darkTheme = true) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 360.dp, height = 640.dp)
+                        .testTag("banner_test_root")
+                ) {
+                    MovableBottomAdBanner(
+                        bannerUnitId = AdMobConfig.PROD_BANNER_UNIT_ID,
+                        isSdkReady = true,
+                        canRequestAds = true,
+                        isHidden = false,
+                        isNetworkOnline = true,
+                        defaultBottomPadding = bottomPadding,
+                        testBannerViewFactory = { ctx ->
+                            android.widget.FrameLayout(ctx).also { createdView = it }
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        val rootBounds = composeTestRule.onAllNodesWithTag("banner_test_root").fetchSemanticsNodes().first().boundsInRoot
+        val initialBounds = composeTestRule.onAllNodesWithTag("movable_ad_banner").fetchSemanticsNodes().first().boundsInRoot
+        assertTrue(initialBounds.width > 0f)
+        assertTrue(initialBounds.height > 0f)
+        assertEquals(android.view.View.VISIBLE, createdView?.visibility)
+
+        bottomPadding = 0.dp
+        composeTestRule.waitForIdle()
+        val chatBounds = composeTestRule.onAllNodesWithTag("movable_ad_banner").fetchSemanticsNodes().first().boundsInRoot
+        assertTrue(chatBounds.width > 0f)
+        assertTrue(chatBounds.height > 0f)
+        assertTrue(
+            "Expected chatBottom (${chatBounds.bottom}) > initialBottom (${initialBounds.bottom}), " +
+                "root=$rootBounds, initial=$initialBounds, chat=$chatBounds",
+            chatBounds.bottom > initialBounds.bottom
         )
     }
 }

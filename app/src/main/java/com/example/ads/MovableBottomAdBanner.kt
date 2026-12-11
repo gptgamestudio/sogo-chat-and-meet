@@ -39,11 +39,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +67,7 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -96,6 +97,8 @@ fun MovableBottomAdBanner(
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val shouldHide = isHidden || !canRequestAds || imeBottomPx > 0
+    val currentShouldHide by rememberUpdatedState(shouldHide)
+    val currentIsNetworkOnline by rememberUpdatedState(isNetworkOnline)
 
     val palette = LocalSogoPalette.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -103,8 +106,15 @@ fun MovableBottomAdBanner(
 
     var adViewRef by remember(bannerUnitId) { mutableStateOf<View?>(null) }
     var isReleased by remember(bannerUnitId) { mutableStateOf(false) }
+    var hasEverBeenEligible by remember(bannerUnitId) {
+        mutableStateOf(canRequestAds && isSdkReady)
+    }
+    if (canRequestAds && isSdkReady && !hasEverBeenEligible) {
+        hasEverBeenEligible = true
+    }
     var bannerRetryCount by remember(bannerUnitId) { mutableIntStateOf(0) }
     var retryTrigger by remember(bannerUnitId) { mutableIntStateOf(0) }
+    var retryJob by remember(bannerUnitId) { mutableStateOf<Job?>(null) }
     var hasLoadedOnce by remember(bannerUnitId) { mutableStateOf(false) }
     var isLoadingAd by remember(bannerUnitId) { mutableStateOf(false) }
     var hasLoadFailed by remember(bannerUnitId) { mutableStateOf(false) }
@@ -118,9 +128,19 @@ fun MovableBottomAdBanner(
     LaunchedEffect(shouldHide) {
         val unhidden = previousShouldHide && !shouldHide
         previousShouldHide = shouldHide
+        if (shouldHide && !hasLoadedOnce) {
+            isLoadingAd = false
+        }
         if (unhidden && !hasLoadedOnce && !isLoadingAd) {
             bannerRetryCount = 0
             hasLoadFailed = false
+            retryTrigger++
+        }
+    }
+
+    LaunchedEffect(defaultBottomPadding) {
+        if (!hasLoadedOnce && !isLoadingAd && !shouldHide && isNetworkOnline && canRequestAds && isSdkReady) {
+            bannerRetryCount = 0
             retryTrigger++
         }
     }
@@ -144,6 +164,8 @@ fun MovableBottomAdBanner(
             lastHandledReconnectToken = networkReconnectToken
         }
         if (recoveredOnline || handoffOccurred) {
+            retryJob?.cancel()
+            retryJob = null
             bannerRetryCount = 0
             hasLoadFailed = false
             if (!hasLoadedOnce && !isLoadingAd) {
@@ -166,20 +188,37 @@ fun MovableBottomAdBanner(
             isLoadingAd = true
             hasLoadFailed = false
             try {
-                adView.visibility = if (hasLoadedOnce) View.VISIBLE else View.INVISIBLE
+                adView.visibility = View.VISIBLE
                 if (adView is AdView) {
                     adView.resume()
-                    // Ensure AndroidView has finished measuring non-zero bounds before loadAd()
+                    adView.requestLayout()
+                    // Ensure AndroidView is attached and has finished measuring non-zero bounds before loadAd()
                     var layoutWaitCount = 0
-                    while ((adView.width <= 0 || adView.height <= 0) && layoutWaitCount < 30) {
+                    while (
+                        (adView.width <= 0 || adView.height <= 0 || !adView.isAttachedToWindow) &&
+                        layoutWaitCount < 50
+                    ) {
+                        if (layoutWaitCount % 10 == 0) {
+                            adView.requestLayout()
+                        }
                         delay(32)
                         layoutWaitCount++
                     }
                     yield()
-                    if (!isReleased && !shouldHide && isNetworkOnline && adView.width > 0 && adView.height > 0) {
+                    if (!isReleased &&
+                        !shouldHide &&
+                        isNetworkOnline &&
+                        adView.width > 0 &&
+                        adView.height > 0 &&
+                        adView.isAttachedToWindow
+                    ) {
                         adView.loadAd(AdRequest.Builder().build())
                     } else {
                         isLoadingAd = false
+                        if (!isReleased && !shouldHide && isNetworkOnline && !hasLoadedOnce) {
+                            delay(400L)
+                            retryTrigger++
+                        }
                     }
                 } else {
                     isLoadingAd = false
@@ -237,17 +276,29 @@ fun MovableBottomAdBanner(
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         val containerHeightPx = constraints.maxHeight.toFloat()
-        val availableWidthDp = (maxWidth.value - 16f).toInt().coerceIn(280, 360)
+        val maxAllowedWidthDp = (maxWidth.value - 16f).coerceAtLeast(280f)
+        // Leave >= 4dp headroom so +4px pixel-rounding cushion never gets clamped below AdSize width
+        val availableWidthDp = (maxAllowedWidthDp.toInt() - 4).coerceIn(280, 360)
         val adaptiveAdSize = remember(context, availableWidthDp) {
             runCatching {
                 AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, availableWidthDp)
             }.getOrElse { AdSize.BANNER }
         }
-        val adHeightDp = remember(adaptiveAdSize, context) {
+        val adWidthDp = remember(adaptiveAdSize, context, density, availableWidthDp, maxAllowedWidthDp) {
+            runCatching {
+                val wPx = adaptiveAdSize.getWidthInPixels(context)
+                if (wPx > 0) {
+                    with(density) { (wPx + 4).toDp() }.coerceIn(availableWidthDp.dp, maxAllowedWidthDp.dp)
+                } else {
+                    availableWidthDp.dp
+                }
+            }.getOrElse { availableWidthDp.dp }
+        }
+        val adHeightDp = remember(adaptiveAdSize, context, density) {
             runCatching {
                 val hPx = adaptiveAdSize.getHeightInPixels(context)
-                if (hPx > 0) (hPx / context.resources.displayMetrics.density).dp else 50.dp
-            }.getOrElse { 50.dp }
+                if (hPx > 0) with(density) { (hPx + 2).toDp() } else 54.dp
+            }.getOrElse { 54.dp }
         }
         val maxDragUpPx = -((containerHeightPx - bannerHeightPx).coerceAtLeast(0f))
 
@@ -256,12 +307,11 @@ fun MovableBottomAdBanner(
         }
 
         val showVisualChrome = hasLoadedOnce && !shouldHide
+        val showLoadingSlot = !hasLoadedOnce && !shouldHide && isSdkReady && canRequestAds && isNetworkOnline
         val keepAdMeasured = !shouldHide
-        val bannerShape = RoundedCornerShape(
-            topStart = 12.dp,
-            topEnd = 12.dp,
-            bottomStart = 10.dp,
-            bottomEnd = 10.dp
+        val headerShape = RoundedCornerShape(
+            topStart = 10.dp,
+            topEnd = 10.dp
         )
 
         Box(
@@ -273,7 +323,7 @@ fun MovableBottomAdBanner(
             Box(
                 modifier = if (keepAdMeasured) {
                     Modifier
-                        .width(availableWidthDp.dp)
+                        .width(adWidthDp)
                         .offset { IntOffset(0, offsetY.roundToInt()) }
                         .onSizeChanged {
                             val newHeight = it.height.toFloat()
@@ -284,10 +334,8 @@ fun MovableBottomAdBanner(
                         .then(
                             if (showVisualChrome) {
                                 Modifier
-                                    .shadow(6.dp, bannerShape)
-                                    .clip(bannerShape)
-                                    .background(palette.surface.copy(alpha = 0.96f), bannerShape)
-                                    .border(1.dp, palette.gold.copy(alpha = 0.45f), bannerShape)
+                                    .background(palette.surface.copy(alpha = 0.96f))
+                                    .border(1.dp, palette.gold.copy(alpha = 0.45f))
                                     .pointerInput(maxDragUpPx) {
                                         detectVerticalDragGestures { change, dragAmount ->
                                             change.consume()
@@ -297,6 +345,10 @@ fun MovableBottomAdBanner(
                                             )
                                         }
                                     }
+                            } else if (showLoadingSlot) {
+                                Modifier
+                                    .background(palette.surface.copy(alpha = 0.88f), RoundedCornerShape(10.dp))
+                                    .border(1.dp, palette.gold.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
                             } else {
                                 Modifier
                             }
@@ -316,7 +368,7 @@ fun MovableBottomAdBanner(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(22.dp)
-                                .background(palette.surfaceVariant.copy(alpha = 0.85f))
+                                .background(palette.surfaceVariant.copy(alpha = 0.9f), headerShape)
                                 .padding(horizontal = 10.dp)
                                 .semantics {
                                     contentDescription = "Move ad banner up or down"
@@ -388,7 +440,7 @@ fun MovableBottomAdBanner(
                     Box(
                         modifier = if (keepAdMeasured) {
                             Modifier
-                                .width(availableWidthDp.dp)
+                                .width(adWidthDp)
                                 .height(adHeightDp)
                                 .onSizeChanged { size ->
                                     adContainerMeasured = size.width > 0 && size.height > 0
@@ -402,116 +454,189 @@ fun MovableBottomAdBanner(
                         },
                         contentAlignment = Alignment.Center
                     ) {
-                        AndroidView(
-                            modifier = if (keepAdMeasured) {
-                                Modifier
-                                    .width(availableWidthDp.dp)
+                        if (showLoadingSlot) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .height(adHeightDp)
-                            } else {
-                                Modifier.size(0.dp)
-                            },
-                            factory = { ctx ->
-                                try {
-                                    isReleased = false
-                                    if (testBannerViewFactory != null) {
-                                        testBannerViewFactory(ctx).apply {
-                                            layoutParams = ViewGroup.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.WRAP_CONTENT
-                                            )
-                                            visibility = if (keepAdMeasured) View.VISIBLE else View.GONE
-                                        }.also { created ->
-                                            adViewRef = created
-                                        }
-                                    } else {
-                                        AdView(ctx).apply {
-                                            layoutParams = ViewGroup.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.WRAP_CONTENT
-                                            )
-                                            setAdSize(adaptiveAdSize)
-                                            adUnitId = bannerUnitId
-                                            visibility = when {
-                                                shouldHide -> View.GONE
-                                                hasLoadedOnce -> View.VISIBLE
-                                                else -> View.INVISIBLE
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("ad_banner_loading_slot"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "AD",
+                                        color = palette.gold,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (hasLoadFailed && !isLoadingAd) {
+                                            "Sponsored banner retrying…"
+                                        } else {
+                                            "Loading banner ad…"
+                                        },
+                                        color = palette.textMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (hasLoadFailed && !isLoadingAd) {
+                                    Text(
+                                        text = "Retry",
+                                        color = palette.goldSoft,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                retryJob?.cancel()
+                                                retryJob = null
+                                                bannerRetryCount = 0
+                                                hasLoadFailed = false
+                                                retryTrigger++
                                             }
-                                            adListener = object : AdListener() {
-                                                override fun onAdLoaded() {
-                                                    if (isReleased || adViewRef !== this@apply) return
-                                                    isLoadingAd = false
-                                                    hasLoadFailed = false
-                                                    bannerRetryCount = 0
-                                                    hasLoadedOnce = true
-                                                    this@apply.visibility = if (shouldHide) View.GONE else View.VISIBLE
-                                                }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("ad_banner_retry_button")
+                                    )
+                                }
+                            }
+                        }
 
-                                                override fun onAdFailedToLoad(error: LoadAdError) {
-                                                    if (isReleased || adViewRef !== this@apply) return
-                                                    isLoadingAd = false
-                                                    Log.w(
-                                                        TAG,
-                                                        "Banner ad failed to load: code=${error.code}, message=${error.message}"
-                                                    )
-                                                    if (!hasLoadedOnce) {
-                                                        hasLoadFailed = true
-                                                        this@apply.visibility = if (shouldHide) View.GONE else View.INVISIBLE
+                        if (testBannerViewFactory != null || hasEverBeenEligible) {
+                            AndroidView(
+                                modifier = if (keepAdMeasured) {
+                                    Modifier
+                                        .width(adWidthDp)
+                                        .height(adHeightDp)
+                                } else {
+                                    Modifier.size(0.dp)
+                                },
+                                factory = { ctx ->
+                                    try {
+                                        isReleased = false
+                                        if (testBannerViewFactory != null) {
+                                            testBannerViewFactory(ctx).apply {
+                                                layoutParams = ViewGroup.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                                visibility = if (!currentShouldHide) View.VISIBLE else View.GONE
+                                            }.also { created ->
+                                                adViewRef = created
+                                            }
+                                        } else {
+                                            AdView(ctx).apply {
+                                                layoutParams = ViewGroup.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                                setAdSize(adaptiveAdSize)
+                                                adUnitId = bannerUnitId
+                                                visibility = if (currentShouldHide) View.GONE else View.VISIBLE
+                                                adListener = object : AdListener() {
+                                                    override fun onAdLoaded() {
+                                                        if (isReleased || adViewRef !== this@apply) return
+                                                        retryJob?.cancel()
+                                                        retryJob = null
+                                                        isLoadingAd = false
+                                                        hasLoadFailed = false
+                                                        bannerRetryCount = 0
+                                                        hasLoadedOnce = true
+                                                        this@apply.visibility = if (currentShouldHide) View.GONE else View.VISIBLE
+                                                        this@apply.requestLayout()
+                                                        this@apply.invalidate()
                                                     }
-                                                    if (bannerRetryCount < MAX_BANNER_RETRIES && isNetworkOnline) {
-                                                        bannerRetryCount++
-                                                        val delayMs = (15_000L * bannerRetryCount).coerceAtMost(90_000L)
-                                                        bannerScope.launch {
-                                                            delay(delayMs)
-                                                            if (!isReleased && adViewRef === this@apply && !hasLoadedOnce && isNetworkOnline) {
-                                                                retryTrigger++
+
+                                                    override fun onAdFailedToLoad(error: LoadAdError) {
+                                                        if (isReleased || adViewRef !== this@apply) return
+                                                        isLoadingAd = false
+                                                        Log.w(
+                                                            TAG,
+                                                            "Banner ad failed to load: code=${error.code}, message=${error.message}"
+                                                        )
+                                                        if (!hasLoadedOnce) {
+                                                            hasLoadFailed = true
+                                                            this@apply.visibility = if (currentShouldHide) View.GONE else View.VISIBLE
+                                                        }
+                                                        if (!hasLoadedOnce && currentIsNetworkOnline) {
+                                                            if (bannerRetryCount < MAX_BANNER_RETRIES) {
+                                                                bannerRetryCount++
+                                                            }
+                                                            val delayMs = when (bannerRetryCount) {
+                                                                1 -> 3_000L
+                                                                2 -> 6_000L
+                                                                3 -> 10_000L
+                                                                4 -> 15_000L
+                                                                in 5 until MAX_BANNER_RETRIES -> (10_000L * bannerRetryCount).coerceAtMost(45_000L)
+                                                                else -> 60_000L
+                                                            }
+                                                            retryJob?.cancel()
+                                                            retryJob = bannerScope.launch {
+                                                                delay(delayMs)
+                                                                if (!isReleased && adViewRef === this@apply && !hasLoadedOnce && currentIsNetworkOnline) {
+                                                                    retryTrigger++
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
+                                            }.also { created ->
+                                                adViewRef = created
                                             }
-                                        }.also { created ->
-                                            adViewRef = created
+                                        }
+                                    } catch (_: Throwable) {
+                                        android.widget.FrameLayout(ctx)
+                                    }
+                                },
+                                update = { view ->
+                                    if (!isReleased) {
+                                        val desiredVis = if (shouldHide) View.GONE else View.VISIBLE
+                                        val becameVisible = view.visibility != desiredVis && desiredVis == View.VISIBLE
+                                        if (view.visibility != desiredVis) {
+                                            view.visibility = desiredVis
+                                        }
+                                        if (becameVisible) {
+                                            view.requestLayout()
+                                            view.invalidate()
+                                            view.post {
+                                                if (!isReleased && view.visibility == View.VISIBLE) {
+                                                    view.requestLayout()
+                                                    view.invalidate()
+                                                }
+                                            }
+                                        }
+                                        if (view is AdView && lastPausedState != shouldHide) {
+                                            lastPausedState = shouldHide
+                                            runCatching {
+                                                if (shouldHide) view.pause() else view.resume()
+                                            }
+                                        } else if (lastPausedState != shouldHide) {
+                                            lastPausedState = shouldHide
                                         }
                                     }
-                                } catch (_: Throwable) {
-                                    android.widget.FrameLayout(ctx)
-                                }
-                            },
-                            update = { view ->
-                                if (!isReleased) {
-                                    val desiredVis = when {
-                                        shouldHide -> View.GONE
-                                        hasLoadedOnce -> View.VISIBLE
-                                        else -> View.INVISIBLE
-                                    }
-                                    if (view.visibility != desiredVis) {
-                                        view.visibility = desiredVis
-                                    }
-                                    if (view is AdView && lastPausedState != shouldHide) {
-                                        lastPausedState = shouldHide
+                                },
+                                onRelease = { view ->
+                                    isReleased = true
+                                    isLoadingAd = false
+                                    retryJob?.cancel()
+                                    retryJob = null
+                                    if (view is AdView) {
                                         runCatching {
-                                            if (shouldHide) view.pause() else view.resume()
+                                            view.adListener = object : AdListener() {}
+                                            view.pause()
+                                            view.destroy()
                                         }
-                                    } else if (lastPausedState != shouldHide) {
-                                        lastPausedState = shouldHide
+                                    }
+                                    if (adViewRef === view) {
+                                        adViewRef = null
                                     }
                                 }
-                            },
-                            onRelease = { view ->
-                                isReleased = true
-                                isLoadingAd = false
-                                if (view is AdView) {
-                                    runCatching {
-                                        view.adListener = object : AdListener() {}
-                                        view.pause()
-                                        view.destroy()
-                                    }
-                                }
-                                if (adViewRef === view) {
-                                    adViewRef = null
-                                }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -520,4 +645,4 @@ fun MovableBottomAdBanner(
 }
 
 private const val TAG = "MovableBottomAdBanner"
-private const val MAX_BANNER_RETRIES = 12
+private const val MAX_BANNER_RETRIES = 16
