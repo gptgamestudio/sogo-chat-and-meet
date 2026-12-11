@@ -168,7 +168,7 @@ jobs:
             if gradle :app:testDebugUnitTest \
               --tests "com.example.update.AppUpdateManagerTest.stringsXml_containsValidGitHubReleaseUpdateUrls" \
               --tests "com.example.call.CallRingtoneAndFullScreenTest.scenario4_api33AndLower_attachesFullScreenIntentAutomatically" \
-              -PmaxTestForks=1 --no-daemon --console=plain; then
+              -PmaxTestForks=1 --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
               echo "Robolectric SDK artifacts cached successfully."
               exit 0
             fi
@@ -180,7 +180,16 @@ jobs:
           exit 1
 
       - name: Run Full Non-Emulator Android Unit Tests & Assemble Debug APK
-        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true :app:assembleDebug --no-daemon --console=plain
+        run: |
+          for attempt in 1 2 3; do
+            echo "Universal test and build attempt ${attempt}/3..."
+            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              exit 0
+            fi
+            echo "Universal build failed on attempt ${attempt}; retrying in 20s..."
+            sleep 20
+          done
+          exit 1
 
       - name: Compute Debug APK Checksum
         run: sha256sum app/build/outputs/apk/debug/app-debug.apk

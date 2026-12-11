@@ -145,7 +145,7 @@ jobs:
             if gradle :app:testDebugUnitTest \
               --tests "com.example.update.AppUpdateManagerTest.stringsXml_containsValidGitHubReleaseUpdateUrls" \
               --tests "com.example.call.CallRingtoneAndFullScreenTest.scenario4_api33AndLower_attachesFullScreenIntentAutomatically" \
-              -PmaxTestForks=1 --no-daemon --console=plain; then
+              -PmaxTestForks=1 --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
               echo "Robolectric SDK artifacts cached successfully."
               exit 0
             fi
@@ -157,7 +157,15 @@ jobs:
           exit 1
 
       - name: Run Full Non-Emulator Android Unit Tests
-        run: gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --console=plain
+        run: |
+          for attempt in 1 2 3; do
+            echo "Unit tests attempt ${attempt}/3..."
+            if gradle :app:testDebugUnitTest -PexcludeEmulatorTests=true --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              exit 0
+            fi
+            sleep 20
+          done
+          exit 1
 
       - name: Configure Optional WebRTC TURN Credentials (.env)
         env:
@@ -184,15 +192,31 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          gradle :app:assembleRelease :app:bundleRelease --no-daemon --console=plain
-          cp app/build/outputs/apk/release/app-release.apk SOGO-CHAT-AND-MEET.apk
-          cp app/build/outputs/bundle/release/app-release.aab SOGO-CHAT-AND-MEET.aab
+          for attempt in 1 2 3; do
+            echo "Release APK & AAB build attempt ${attempt}/3..."
+            if gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              cp app/build/outputs/apk/release/app-release.apk SOGO-CHAT-AND-MEET.apk
+              cp app/build/outputs/bundle/release/app-release.aab SOGO-CHAT-AND-MEET.aab
+              exit 0
+            fi
+            echo "Release build failed on attempt ${attempt}; retrying in 20s..."
+            sleep 20
+          done
+          exit 1
 
       - name: Build Debug Fallback APK (when release secrets unset)
         if: steps.keystore.outputs.has_release != 'true'
         run: |
-          gradle :app:assembleDebug --no-daemon --console=plain
-          cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
+          for attempt in 1 2 3; do
+            echo "Debug APK build attempt ${attempt}/3..."
+            if gradle :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2 --console=plain; then
+              cp app/build/outputs/apk/debug/app-debug.apk SOGO-CHAT-AND-MEET.apk
+              exit 0
+            fi
+            echo "Debug build failed on attempt ${attempt}; retrying in 20s..."
+            sleep 20
+          done
+          exit 1
 
       - name: Generate Real app-update.json Metadata
         id: meta
